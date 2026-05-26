@@ -1,0 +1,10 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.log*
+
+# Local large binaries / extracted runtime artifacts
+.tmp-electron-extract/
+.electron-*.zip
