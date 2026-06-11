@@ -1,0 +1,125 @@
+@import './base.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply bg-slate-950 text-slate-100;
+}
+
+:root {
+  --bg-canvas: #020617;
+  --bg-panel: #0b1220;
+  --bg-elevated: #111827;
+  --line-default: rgb(51 65 85 / 0.7);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-tertiary: #94a3b8;
+  --accent-success: #34d399;
+  --accent-info: #22d3ee;
+  --accent-warning: #f59e0b;
+  --accent-danger: #fb7185;
+}
+
+@layer components {
+  .ui-panel {
+    @apply rounded-xl border border-slate-700/80 bg-slate-900/55 p-3;
+  }
+
+  .ui-panel-title {
+    @apply mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300;
+  }
+
+  .btn-primary {
+    @apply rounded-md border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30;
+  }
+
+  .btn-secondary {
+    @apply rounded-md border border-slate-600 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700;
+  }
+
+  .btn-danger {
+    @apply rounded-md border border-rose-400/60 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/30;
+  }
+
+  .notice-base {
+    @apply mt-3 rounded-lg border px-3 py-2 text-sm;
+  }
+}
+
+.tiptap-content {
+  line-height: 1.75;
+}
+
+.tiptap-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  @apply pointer-events-none float-left h-0 text-slate-500;
+}
+
+.tiptap-content h2 {
+  @apply mb-2 mt-4 text-xl font-semibold text-slate-100;
+}
+
+.tiptap-content p {
+  @apply my-2;
+}
+
+.tiptap-content ul,
+.tiptap-content ol {
+  @apply my-2 pl-6;
+}
+
+.tiptap-content ul {
+  list-style: disc;
+}
+
+.tiptap-content ol {
+  list-style: decimal;
+}
+
+.tiptap-content blockquote {
+  @apply my-3 border-l-4 border-indigo-400/60 bg-slate-800/60 px-3 py-2 text-slate-200;
+}
+
+.tiptap-content pre {
+  @apply my-3 overflow-x-auto rounded-md border border-slate-700 bg-slate-950 p-3 text-xs text-emerald-300;
+}
+
+.tiptap-content code {
+  @apply rounded bg-slate-800 px-1 py-0.5 text-[0.92em] text-emerald-300;
+}
+
+.tiptap-content hr {
+  @apply my-4 border-slate-700;
+}
+
+.tiptap-content a {
+  @apply text-cyan-300 underline decoration-cyan-500/60 underline-offset-2;
+}
+
+.tiptap-content .tableWrapper {
+  @apply my-4 overflow-x-auto;
+}
+
+.tiptap-content table {
+  @apply w-full border-collapse overflow-hidden rounded-md border border-slate-700;
+}
+
+.tiptap-content th,
+.tiptap-content td {
+  @apply min-w-[88px] border border-slate-700 px-2 py-1.5 align-top;
+}
+
+.tiptap-content th {
+  @apply bg-slate-800 font-semibold text-slate-100;
+}
+
+.tiptap-content td {
+  @apply bg-slate-900 text-slate-200;
+}
+
+.tiptap-content .selectedCell::after {
+  content: '';
+  @apply pointer-events-none absolute inset-0 bg-indigo-500/20;
+}
