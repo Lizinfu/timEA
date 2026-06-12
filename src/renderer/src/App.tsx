@@ -103,6 +103,7 @@ function App(): React.JSX.Element {
   const [selectedRangeSegmentId, setSelectedRangeSegmentId] = useState<string | null>(null)
   const [rangeCreateMode, setRangeCreateMode] = useState(false)
   const [dragState, setDragState] = useState<{ startX: number; currentX: number } | null>(null)
+  const [coverThumbMap, setCoverThumbMap] = useState<Record<string, string>>({})
 
   const addRangeSegment = useTimelineStore((state) => state.addRangeSegment)
   const removeRangeSegment = useTimelineStore((state) => state.removeRangeSegment)
@@ -295,6 +296,41 @@ function App(): React.JSX.Element {
     }
   }, [])
 
+  // Load cover image thumbnails
+  useEffect(() => {
+    let active = true
+
+    const run = async (): Promise<void> => {
+      if (!project) return
+      const eventsWithCover = project.events.filter((e) => Boolean(e.coverImagePath))
+      const entries = await Promise.all(
+        eventsWithCover.map(async (event) => {
+          const path = event.coverImagePath
+          if (!path) return null
+          const exists = await window.api.checkFileExists(path)
+          if (!exists) return null
+          const resolved = await window.api.resolveCoverImage(path)
+          if (!resolved) return null
+          return [event.id, resolved] as const
+        })
+      )
+
+      if (!active) return
+      const next: Record<string, string> = {}
+      for (const item of entries) {
+        if (!item) continue
+        next[item[0]] = item[1]
+      }
+      setCoverThumbMap(next)
+    }
+
+    void run()
+
+    return () => {
+      active = false
+    }
+  }, [project?.events])
+
   const saveProject = async (): Promise<void> => {
     if (!project) return
     setSaving(true)
@@ -361,6 +397,114 @@ function App(): React.JSX.Element {
 
     setPendingRangeStartEventId(null)
     showNotice('success', '区段已创建。')
+  }
+
+  // Ctrl+wheel zoom handler
+  const handleWheel = (e: React.WheelEvent): void => {
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+
+    const container = e.currentTarget as HTMLElement
+    const rect = container.getBoundingClientRect()
+    const mouseXRatio = (e.clientX - rect.left) / rect.width
+
+    const zoomDelta = e.deltaY > 0 ? 0.9 : 1.1
+    const newZoom = Math.max(0.3, Math.min(4.0, timelineZoom * zoomDelta))
+
+    // Adjust pan to keep mouse position stable
+    const newPan = timelinePan + (mouseXRatio - 0.5) * (timelineZoom - newZoom)
+
+    setTimelineZoom(newZoom)
+    setTimelinePan(Math.max(-0.5, Math.min(0.5, newPan)))
+  }
+
+  // Pan drag state
+  const [panDragState, setPanDragState] = useState<{ startX: number; startPan: number } | null>(null)
+
+  // Event drag state
+  const [eventDragState, setEventDragState] = useState<{
+    eventId: string
+    startX: number
+    containerWidth: number
+    moved: boolean
+  } | null>(null)
+
+  // Pan drag handlers (shift+left click or middle click)
+  const handlePanMouseDown = (e: React.MouseEvent): void => {
+    if (!(e.button === 1 || (e.button === 0 && e.shiftKey))) return
+    e.preventDefault()
+    setPanDragState({ startX: e.clientX, startPan: timelinePan })
+  }
+
+  const handlePanMouseMove = (e: React.MouseEvent): void => {
+    if (!panDragState) return
+    const container = e.currentTarget as HTMLElement
+    const rect = container.getBoundingClientRect()
+    const dx = e.clientX - panDragState.startX
+    const panDelta = dx / rect.width
+    const newPan = panDragState.startPan + panDelta
+    setTimelinePan(Math.max(-0.5, Math.min(0.5, newPan)))
+  }
+
+  const handlePanMouseUp = (): void => {
+    setPanDragState(null)
+  }
+
+  // Event drag handlers
+  const handleEventDragStart = (e: React.MouseEvent, eventId: string): void => {
+    if (e.button !== 0 || e.shiftKey) return
+    e.stopPropagation()
+    const container = (e.target as HTMLElement).closest('[data-track-container]')
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    setEventDragState({ eventId, startX: e.clientX, containerWidth: rect.width, moved: false })
+  }
+
+  const handleEventDragMove = (e: React.MouseEvent): void => {
+    if (!eventDragState) return
+    const dx = Math.abs(e.clientX - eventDragState.startX)
+    if (dx > 3) {
+      setEventDragState({ ...eventDragState, moved: true })
+    }
+  }
+
+  const handleEventDragEnd = (e: React.MouseEvent): void => {
+    if (!eventDragState || !eventDragState.moved) {
+      setEventDragState(null)
+      return
+    }
+
+    const dx = e.clientX - eventDragState.startX
+    const panDelta = dx / eventDragState.containerWidth
+    const ratioDelta = panDelta / timelineZoom
+
+    // Find the event and calculate new sortValue
+    const event = project?.events.find((ev) => ev.id === eventDragState.eventId)
+    if (event) {
+      const currentRatio = mapSortValueToAxisRatio(event.date.sortValue)
+      const newRatio = Math.max(0, Math.min(1, currentRatio + ratioDelta))
+      const newSortValue = timelineRange.min + newRatio * timelineRange.span
+
+      // Generate new display label
+      const year = Math.trunc(newSortValue / 10000)
+      const month = Math.trunc((Math.abs(Math.trunc(newSortValue)) % 10000) / 100)
+      const day = Math.abs(Math.trunc(newSortValue)) % 100
+      let label = `${year}年`
+      if (month >= 1 && month <= 12) {
+        label += `${month}月`
+        if (day >= 1 && day <= 31) {
+          label += `${day}日`
+        }
+      }
+
+      updateSelectedEvent((target) => ({
+        ...target,
+        date: { sortValue: newSortValue, displayLabel: label },
+        updatedAt: Date.now()
+      }))
+    }
+
+    setEventDragState(null)
   }
 
   const handleCanvasMouseDown = (e: React.MouseEvent, _trackId: string): void => {
@@ -438,7 +582,7 @@ function App(): React.JSX.Element {
           width: Math.max(1.5, (Math.max(0.02, Math.min(0.98, transformTimelineRatio(right))) - Math.max(0.02, Math.min(0.98, transformTimelineRatio(left)))) * 100)
         }
       })
-  }, [project?.rangeSegments, filteredEvents])
+  }, [project?.rangeSegments, filteredEvents, timelineZoom, timelinePan])
 
   const exportProjectArtifacts = async (): Promise<void> => {
     if (!project) return
@@ -1654,10 +1798,17 @@ function App(): React.JSX.Element {
 
                 {/* Tab Content */}
                 {activeRightTab === 'timeline' && (
-                  <section className="rounded-2xl border border-white/60 bg-white/70 p-4 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md">
+                  <section
+                    className="rounded-2xl border border-white/60 bg-white/70 p-4 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md"
+                    onWheel={handleWheel}
+                    onMouseDown={handlePanMouseDown}
+                    onMouseMove={(e) => { handlePanMouseMove(e); handleEventDragMove(e) }}
+                    onMouseUp={(e) => { handlePanMouseUp(); handleEventDragEnd(e) }}
+                    onMouseLeave={() => { handlePanMouseUp(); setEventDragState(null) }}
+                  >
                     <div className="mb-2 flex items-center justify-between">
                       <h3 className="text-sm font-semibold text-[#2C2E33]">多轨时间线画布</h3>
-                      <span className="text-[11px] text-[#8B8D98]">共享时间尺（项目单一历法）</span>
+                      <span className="text-[11px] text-[#8B8D98]">Ctrl+滚轮缩放 · Shift+拖拽平移</span>
                     </div>
 
                     <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_200px]">
@@ -1722,12 +1873,14 @@ function App(): React.JSX.Element {
                                       <p className="text-[11px] text-[#9AA0AD]">已折叠，包含 {count} 个事件</p>
                                     ) : (
                                       <div
-                                        className={`relative h-16 overflow-hidden ${rangeCreateMode ? 'cursor-crosshair' : ''}`}
+                                        data-track-container
+                                        className={`relative h-32 overflow-hidden ${rangeCreateMode ? 'cursor-crosshair' : ''}`}
                                         onMouseDown={(e) => handleCanvasMouseDown(e, track.id)}
                                         onMouseMove={handleCanvasMouseMove}
                                         onMouseUp={(e) => handleCanvasMouseUp(e, track.id)}
                                       >
-                                        <div className="absolute inset-x-0 top-6 h-px bg-gradient-to-r from-[#DCD5C8] via-[#BFC9D9] to-[#DCD5C8]" />
+                                        {/* Silk Thread */}
+                                        <div className="absolute inset-x-0 top-1/2 h-px bg-gradient-to-r from-[#DCD5C8]/30 via-[#BFC9D9] to-[#DCD5C8]/30" />
                                         {/* Drag Preview */}
                                         {dragState && (
                                           <div
@@ -1757,20 +1910,63 @@ function App(): React.JSX.Element {
                                               onClick={() => setSelectedRangeSegmentId(seg.id === selectedRangeSegmentId ? null : seg.id)}
                                             />
                                           ))}
-                                        {trackEvents.map(({ event, ratio }) => {
+                                        {trackEvents.map(({ event, ratio }, index) => {
                                           const isSelected = selectedEvent?.id === event.id
+                                          const isDragging = eventDragState?.eventId === event.id
+                                          const hasCover = Boolean(coverThumbMap[event.id])
+                                          const isOdd = index % 2 === 0
                                           return (
                                             <button
                                               key={event.id}
                                               type="button"
-                                              onClick={() => selectEvent(event.id)}
+                                              onClick={() => {
+                                                if (!eventDragState?.moved) selectEvent(event.id)
+                                              }}
                                               onDoubleClick={() => setActiveRightTab('editor')}
-                                              className="absolute -translate-x-1/2"
-                                              style={{ left: toTimelinePercent(ratio), top: '4px' }}
+                                              onMouseDown={(e) => handleEventDragStart(e, event.id)}
+                                              className={`absolute -translate-x-1/2 group transition-all duration-150 ${
+                                                isDragging ? 'opacity-50' : ''
+                                              } ${isOdd ? 'top-1' : 'bottom-1'}`}
+                                              style={{ left: toTimelinePercent(ratio) }}
                                               title={`${event.date.displayLabel} · ${event.title}`}
                                             >
-                                              <span className={`block h-2.5 w-2.5 rounded-full border ${isSelected ? 'border-[#5F82BC] bg-[#DCE8FB] shadow-[0_0_0_3px_rgba(95,130,188,0.16)]' : 'border-[#9FB0CC] bg-[#EDF1F8]'}`} />
-                                              <span className={`mt-1 block max-w-[80px] truncate text-[10px] ${isSelected ? 'font-medium text-[#4A5A79]' : 'text-[#6F7482]'}`}>{event.title}</span>
+                                              <div
+                                                className={`rounded-2xl border backdrop-blur-md shadow-[0_4px_16px_rgb(0,0,0,0.06)] transition-all duration-150 ${
+                                                  isSelected
+                                                    ? 'border-[#A5B4CD] bg-white/90 shadow-[0_6px_24px_rgba(165,180,205,0.25)]'
+                                                    : 'border-[#E6E0D4] bg-white/70 group-hover:shadow-[0_6px_24px_rgba(0,0,0,0.1)] group-hover:scale-[1.02]'
+                                                } ${hasCover ? 'w-36' : 'w-28'}`}
+                                              >
+                                                {hasCover && (
+                                                  <div className="overflow-hidden rounded-t-2xl">
+                                                    <img
+                                                      src={coverThumbMap[event.id]}
+                                                      alt=""
+                                                      className="h-12 w-full object-cover opacity-90"
+                                                    />
+                                                  </div>
+                                                )}
+                                                <div className="px-2 py-1">
+                                                  <div className="truncate text-[10px] font-medium text-[#2C2E33]">
+                                                    {event.title}
+                                                  </div>
+                                                  <div className="truncate text-[9px] text-[#8B8D98]">
+                                                    {event.date.displayLabel}
+                                                  </div>
+                                                  {event.tags.length > 0 && (
+                                                    <div className="mt-0.5 flex flex-wrap gap-0.5">
+                                                      {event.tags.slice(0, 2).map((tag) => (
+                                                        <span
+                                                          key={tag}
+                                                          className="rounded-full bg-[#EEF2F8] px-1 py-0.5 text-[8px] text-[#5F6470]"
+                                                        >
+                                                          {tag}
+                                                        </span>
+                                                      ))}
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              </div>
                                             </button>
                                           )
                                         })}
