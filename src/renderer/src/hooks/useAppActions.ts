@@ -143,12 +143,8 @@ export function useAppActions(params: {
       return
     }
 
-    if (startEvent.trackId !== endEvent.trackId) {
-      showNotice('info', '当前仅支持同轨道创建区段。')
-      return
-    }
-
     const defaultName = `${startEvent.title} - ${endEvent.title}`.slice(0, 40)
+    const isCrossTrack = startEvent.trackId !== endEvent.trackId
     addRangeSegment({
       name: defaultName,
       startEventId: pendingRangeStartEventId,
@@ -156,6 +152,9 @@ export function useAppActions(params: {
       trackId: startEvent.trackId,
       color: '#CFE0FF'
     })
+    if (isCrossTrack) {
+      showNotice('info', '跨轨区段已创建（以起点轨道为准）。')
+    }
 
     setPendingRangeStartEventId(null)
     showNotice('success', '区段已创建。')

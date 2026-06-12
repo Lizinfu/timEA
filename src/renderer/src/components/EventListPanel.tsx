@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TimelineEvent } from '../../../shared/timeline'
 
 interface EventListPanelProps {
@@ -22,6 +22,7 @@ interface EventListPanelProps {
   pendingRangeStartEventId?: string | null
   onMarkRangeStart?: (eventId: string) => void
   onCreateRangeTo?: (eventId: string) => void
+  onCompanionEventClick?: (eventId: string) => void
 }
 
 function EventListPanel(props: EventListPanelProps): React.JSX.Element {
@@ -45,10 +46,12 @@ function EventListPanel(props: EventListPanelProps): React.JSX.Element {
     onSave,
     pendingRangeStartEventId,
     onMarkRangeStart,
-    onCreateRangeTo
+    onCreateRangeTo,
+    onCompanionEventClick
   } = props
 
   const hasSelection = Boolean(selectedEventId)
+  const listRef = useRef<HTMLUListElement>(null)
   const [coverThumbMap, setCoverThumbMap] = useState<Record<string, string>>({})
 
   useEffect(() => {
@@ -205,7 +208,15 @@ function EventListPanel(props: EventListPanelProps): React.JSX.Element {
       )}
 
       <ul
-        className={`${isCompanionMode ? 'max-h-[68vh] space-y-1.5' : 'max-h-[62vh] space-y-2'} overflow-auto pr-1`}
+        ref={listRef}
+        className={`${isCompanionMode ? 'max-h-[68vh] space-y-1.5' : 'max-h-[62vh] space-y-2'} overflow-auto pr-1 scroll-smooth`}
+        onWheel={isCompanionMode ? (e) => {
+          // Ensure smooth wheel scrolling works in companion mode
+          const list = listRef.current
+          if (list) {
+            list.scrollTop += e.deltaY
+          }
+        } : undefined}
       >
         {events.length === 0 && (
           <li className="rounded-lg border border-[#E6E0D4] bg-[#FFFEFB]/80 px-3 py-3 text-xs text-[#6B7280]">
@@ -223,7 +234,10 @@ function EventListPanel(props: EventListPanelProps): React.JSX.Element {
             <li key={event.id}>
               <button
                 type="button"
-                onClick={() => onSelect(event.id)}
+                onClick={() => {
+                  onSelect(event.id)
+                  if (isCompanionMode) onCompanionEventClick?.(event.id)
+                }}
                 className={`group relative w-full rounded-lg border text-left transition ${
                   active
                     ? 'border-[#A5B4CD] bg-[#EEF2F8] shadow-[inset_0_0_0_1px_rgba(165,180,205,0.35)]'

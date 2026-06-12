@@ -601,6 +601,10 @@ export interface TimelineApi {
   importInlineImage: (sourcePath: string) => Promise<string | null>
   resolveCoverImage: (path: string) => Promise<string | null>
   checkFileExists: (path: string) => Promise<boolean>
+  notifyEventSelected: (projectId: string, eventId: string) => Promise<void>
+  notifyEventClickedInCompanion: (projectId: string, eventId: string) => Promise<void>
+  onEventSelected: (listener: (projectId: string, eventId: string) => void) => () => void
+  onEventClickedInCompanion: (listener: (projectId: string, eventId: string) => void) => () => void
 }
 
 export const DEFAULT_TIMELINE_PROJECT: TimelineProject = {

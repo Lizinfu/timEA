@@ -823,6 +823,26 @@ function escapeHtml(raw: string): string {
 
 function buildExportHtml(project: TimelineProject): string {
   const sortedEvents = sortTimelineEvents(project.events)
+
+  // Build range segment section
+  const segments = project.rangeSegments ?? []
+  const segmentSection = segments.length > 0
+    ? `<section class="segments">
+      <h2>时间区段</h2>
+      ${segments
+        .map((seg) => {
+          const color = seg.color || '#CFE0FF'
+          const trackName = project.tracks.find((t) => t.id === seg.trackId)?.name ?? '未知轨道'
+          return `<div class="segment" style="border-left: 3px solid ${color}; background: ${color}18;">
+        <strong>${escapeHtml(seg.name)}</strong>
+        <span class="segment-meta">${escapeHtml(trackName)}</span>
+        ${seg.summary ? `<p>${escapeHtml(seg.summary)}</p>` : ''}
+      </div>`
+        })
+        .join('\n')}
+    </section>`
+    : ''
+
   const sections = sortedEvents
     .map((event) => {
       const tags = event.tags.length > 0 ? event.tags.map((tag) => `#${escapeHtml(tag)}`).join(' ') : ''
@@ -848,6 +868,12 @@ function buildExportHtml(project: TimelineProject): string {
       body { font-family: "Segoe UI", "PingFang SC", sans-serif; margin: 24px; color: #111827; }
       h1 { margin-bottom: 8px; }
       .sub { color: #6b7280; margin-bottom: 20px; }
+      .segments { margin-bottom: 24px; }
+      .segments h2 { font-size: 16px; margin-bottom: 10px; color: #374151; }
+      .segment { padding: 10px 14px; border-radius: 8px; margin-bottom: 8px; }
+      .segment strong { display: block; font-size: 14px; }
+      .segment-meta { font-size: 12px; color: #6b7280; }
+      .segment p { margin: 4px 0 0; font-size: 13px; color: #4b5563; }
       .event-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
       .event-card h2 { margin: 0 0 6px; }
       .meta { font-size: 13px; color: #6b7280; margin-bottom: 8px; }
@@ -857,6 +883,7 @@ function buildExportHtml(project: TimelineProject): string {
   <body>
     <h1>${escapeHtml(project.name)}</h1>
     <div class="sub">模式：${project.isFictional ? '架空纪元' : '公历模式'} · 事件数：${project.events.length}</div>
+    ${segmentSection}
     ${sections}
   </body>
 </html>`
@@ -885,7 +912,19 @@ turndown.addRule('imagePreserve', {
 
 function buildExportMarkdown(project: TimelineProject): string {
   const sortedEvents = sortTimelineEvents(project.events)
-  const header = `# ${project.name}\n\n- 模式：${project.isFictional ? '架空纪元' : '公历模式'}\n- 事件数：${project.events.length}\n\n---\n`
+  const header = `# ${project.name}\n\n- 模式：${project.isFictional ? '架空纪元' : '公历模式'}\n- 事件数：${project.events.length}\n`
+
+  // Build range segment section
+  const segments = project.rangeSegments ?? []
+  const segmentSection = segments.length > 0
+    ? `\n---\n\n## 时间区段\n\n${segments
+        .map((seg) => {
+          const trackName = project.tracks.find((t) => t.id === seg.trackId)?.name ?? '未知轨道'
+          const summary = seg.summary ? `\n> ${seg.summary}\n` : ''
+          return `### 🔹 ${seg.name}\n\n轨道：${trackName}${summary}`
+        })
+        .join('\n\n')}\n\n---\n`
+    : '\n---\n'
 
   const body = sortedEvents
     .map((event) => {
@@ -895,7 +934,7 @@ function buildExportMarkdown(project: TimelineProject): string {
     })
     .join('\n---\n')
 
-  return `${header}${body}`
+  return `${header}${segmentSection}${body}`
 }
 
 const PROJECT_STORE_KEY = 'timelineProject'
@@ -1973,6 +2012,24 @@ app.whenReady().then(() => {
       return true
     } catch {
       return false
+    }
+  })
+
+  // Cross-window event sync: main → companion (event selected)
+  ipcMain.handle('timeline:notify-event-selected', async (event, projectId: string, eventId: string) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.webContents.id !== event.sender.id) {
+        win.webContents.send('timeline:event-selected', projectId, eventId)
+      }
+    }
+  })
+
+  // Cross-window event sync: companion → main (event clicked in companion)
+  ipcMain.handle('timeline:notify-event-clicked-in-companion', async (_event, projectId: string, eventId: string) => {
+    const allWindows = BrowserWindow.getAllWindows()
+    // Send to the main window (first non-companion window)
+    for (const win of allWindows) {
+      win.webContents.send('timeline:event-clicked-in-companion', projectId, eventId)
     }
   })
 

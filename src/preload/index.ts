@@ -42,6 +42,28 @@ const api: TimelineApi = {
     return () => {
       ipcRenderer.removeListener('timeline:project-updated', handler)
     }
+  },
+  notifyEventSelected: async (projectId: string, eventId: string) =>
+    ipcRenderer.invoke('timeline:notify-event-selected', projectId, eventId),
+  notifyEventClickedInCompanion: async (projectId: string, eventId: string) =>
+    ipcRenderer.invoke('timeline:notify-event-clicked-in-companion', projectId, eventId),
+  onEventSelected: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, projectId: string, eventId: string): void => {
+      listener(projectId, eventId)
+    }
+    ipcRenderer.on('timeline:event-selected', handler)
+    return () => {
+      ipcRenderer.removeListener('timeline:event-selected', handler)
+    }
+  },
+  onEventClickedInCompanion: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, projectId: string, eventId: string): void => {
+      listener(projectId, eventId)
+    }
+    ipcRenderer.on('timeline:event-clicked-in-companion', handler)
+    return () => {
+      ipcRenderer.removeListener('timeline:event-clicked-in-companion', handler)
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import { useRef, useState, useEffect, type RefObject } from 'react'
 import type { TimelineProject } from '../../../shared/timeline'
 
 interface ProjectOption {
@@ -27,6 +27,48 @@ interface SidebarProps {
   onRenameProject: () => void
   renameInputRef: RefObject<HTMLInputElement | null>
   onEnterKeyDown: () => void
+}
+
+function AccordionContent({ expanded, children }: { expanded: boolean; children: React.ReactNode }): React.JSX.Element {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState(0)
+  const [shouldRender, setShouldRender] = useState(expanded)
+
+  useEffect(() => {
+    if (expanded) {
+      setShouldRender(true)
+    }
+  }, [expanded])
+
+  useEffect(() => {
+    if (!contentRef.current) return
+    if (expanded) {
+      const scrollHeight = contentRef.current.scrollHeight
+      setHeight(scrollHeight)
+    } else {
+      setHeight(0)
+    }
+  }, [expanded, children])
+
+  const handleTransitionEnd = (): void => {
+    if (!expanded) {
+      setShouldRender(false)
+    }
+  }
+
+  if (!shouldRender && !expanded) return <></>
+
+  return (
+    <div
+      style={{ height: expanded ? height : 0 }}
+      className="overflow-hidden transition-[height] duration-200 ease-in-out"
+      onTransitionEnd={handleTransitionEnd}
+    >
+      <div ref={contentRef}>
+        {children}
+      </div>
+    </div>
+  )
 }
 
 export default function Sidebar({
@@ -66,7 +108,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="rounded-md border border-[#DED8CD] bg-white/65 px-2 py-1 text-xs text-[#5F6470] hover:bg-white"
+            className="rounded-md border border-[#DED8CD] bg-white/65 px-2 py-1 text-xs text-[#5F6470] hover:bg-white transition-colors"
           >
             {sidebarCollapsed ? '→' : '←'}
           </button>
@@ -104,7 +146,7 @@ export default function Sidebar({
                 const isCurrent = item.id === project?.id
                 const isExpanded = expandedProjectId === item.id || isCurrent
                 return (
-                  <div key={item.id} className="rounded-lg border border-[#E6E0D4] bg-white/60">
+                  <div key={item.id} className="rounded-lg border border-[#E6E0D4] bg-white/60 overflow-hidden">
                     {/* Project Header */}
                     <button
                       type="button"
@@ -112,44 +154,61 @@ export default function Sidebar({
                         if (!isCurrent) onSwitchProject(item.id)
                         onExpandProject(isExpanded ? null : item.id)
                       }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                      className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs transition-colors ${
                         isCurrent
                           ? 'bg-[#EEF2F8] text-[#44506A]'
                           : 'text-[#4C505B] hover:bg-[#F5F2EB]'
                       }`}
                     >
-                      <span className="text-[10px]">{isExpanded ? '▾' : '▸'}</span>
+                      <span
+                        className={`text-[10px] transition-transform duration-200 ${
+                          isExpanded ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      >
+                        ▾
+                      </span>
                       <span className="flex-1 truncate font-medium">{item.name}</span>
                     </button>
 
-                    {/* Track List (expanded) */}
-                    {isExpanded && isCurrent && project && (
+                    {/* Track List (animated accordion) */}
+                    <AccordionContent expanded={isExpanded && !!isCurrent && !!project}>
                       <div className="border-t border-[#E6E0D4] px-2 py-1.5">
                         <p className="mb-1 text-[10px] text-[#8B8D98]">轨道</p>
                         <div className="space-y-0.5">
-                          {project.tracks
+                          {project!.tracks
                             .slice()
                             .sort((a, b) => a.order - b.order)
                             .map((track) => (
                               <div
                                 key={track.id}
-                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] transition-colors hover:bg-[#F5F2EB]"
+                                className="group/track flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-colors hover:bg-[#EBE9E3]"
                               >
+                                {/* Active track indicator */}
+                                <div className={`w-0.5 h-3 rounded-full flex-shrink-0 transition-colors ${
+                                  track.visible ? 'bg-[#A5B4CD]' : 'bg-transparent'
+                                }`} />
+                                {/* Visibility toggle */}
                                 <button
                                   type="button"
                                   onClick={() => onToggleTrackVisibility(track.id, !track.visible)}
-                                  className={`flex-shrink-0 text-[10px] ${track.visible ? 'text-[#4ADE80]' : 'text-[#C8CAD0]'}`}
+                                  className={`flex-shrink-0 text-[11px] transition-colors ${
+                                    track.visible ? 'text-[#6B8E7B]' : 'text-[#C8CAD0]'
+                                  }`}
                                   title={track.visible ? '隐藏轨道' : '显示轨道'}
                                 >
-                                  {track.visible ? '●' : '○'}
+                                  {track.visible ? '◉' : '○'}
                                 </button>
-                                <span className={`flex-1 truncate ${track.visible ? 'text-[#4C505B]' : 'text-[#A0A3AE]'}`}>
+                                {/* Track name */}
+                                <span className={`flex-1 truncate transition-colors ${
+                                  track.visible ? 'text-[#4C505B]' : 'text-[#A0A3AE]'
+                                }`}>
                                   {track.name}
                                 </span>
+                                {/* Rename button - visible on hover */}
                                 <button
                                   type="button"
                                   onClick={() => onRenameTrack(track.id, track.name)}
-                                  className="flex-shrink-0 text-[10px] text-[#8B8D98] hover:text-[#5F6470]"
+                                  className="flex-shrink-0 text-[10px] text-transparent group-hover/track:text-[#8B8D98] hover:!text-[#5F6470] transition-colors"
                                   title="重命名轨道"
                                 >
                                   ✎
@@ -158,7 +217,7 @@ export default function Sidebar({
                             ))}
                         </div>
                       </div>
-                    )}
+                    </AccordionContent>
                   </div>
                 )
               })}
@@ -191,13 +250,13 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onCreateProject}
-              className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470]"
+              className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470] hover:bg-white transition-colors"
               title="新建项目"
             >+</button>
             <button
               type="button"
               onClick={() => projectFilterInputRef.current?.focus()}
-              className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470]"
+              className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470] hover:bg-white transition-colors"
               title="筛选项目"
             >⌕</button>
           </div>

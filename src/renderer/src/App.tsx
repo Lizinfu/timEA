@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   TimelineCleanupTarget,
   TimelineResourceIndexReport,
@@ -164,6 +164,28 @@ function App(): React.JSX.Element {
     setPendingRangeStartEventId,
     setCoverThumbMap
   })
+
+  // Cross-window: broadcast event selection to companion windows
+  useEffect(() => {
+    if (!selectedEventId || !project) return
+    void window.api.notifyEventSelected(project.id, selectedEventId)
+  }, [selectedEventId, project?.id])
+
+  // Cross-window: receive companion click → navigate in main window
+  useEffect(() => {
+    const dispose = window.api.onEventClickedInCompanion((projectId, eventId) => {
+      if (project?.id === projectId) {
+        selectEvent(eventId)
+        setActiveRightTab('timeline')
+      } else {
+        void actions.switchProject(projectId).then(() => {
+          selectEvent(eventId)
+          setActiveRightTab('timeline')
+        })
+      }
+    })
+    return dispose
+  }, [project?.id, selectEvent, actions.switchProject])
 
   // --- Local interaction handlers ---
 
@@ -462,6 +484,9 @@ function App(): React.JSX.Element {
                     pendingRangeStartEventId={pendingRangeStartEventId}
                     onMarkRangeStart={actions.handleMarkRangeStart}
                     onCreateRangeTo={actions.handleCreateRangeTo}
+                    onCompanionEventClick={(eventId) => {
+                      void window.api.notifyEventClickedInCompanion(project.id, eventId)
+                    }}
                   />
 
                   {!companionMode && (
