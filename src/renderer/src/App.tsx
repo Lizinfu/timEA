@@ -29,41 +29,6 @@ interface ExportArtifacts {
   zipPath?: string
 }
 
-interface HighlightSegment {
-  text: string
-  matched: boolean
-}
-
-function splitHighlightSegments(text: string, keyword: string): HighlightSegment[] {
-  const trimmed = keyword.trim()
-  if (!trimmed) {
-    return [{ text, matched: false }]
-  }
-
-  const lowerText = text.toLocaleLowerCase('zh-CN')
-  const lowerKeyword = trimmed.toLocaleLowerCase('zh-CN')
-  const segments: HighlightSegment[] = []
-
-  let cursor = 0
-  while (cursor < text.length) {
-    const matchedIndex = lowerText.indexOf(lowerKeyword, cursor)
-    if (matchedIndex === -1) {
-      segments.push({ text: text.slice(cursor), matched: false })
-      break
-    }
-
-    if (matchedIndex > cursor) {
-      segments.push({ text: text.slice(cursor, matchedIndex), matched: false })
-    }
-
-    const end = matchedIndex + lowerKeyword.length
-    segments.push({ text: text.slice(matchedIndex, end), matched: true })
-    cursor = end
-  }
-
-  return segments.length > 0 ? segments : [{ text, matched: false }]
-}
-
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tagName = target.tagName.toLowerCase()
@@ -125,10 +90,22 @@ function App(): React.JSX.Element {
   const [cleanupPreview, setCleanupPreview] = useState<TimelineCleanupPreview | null>(null)
   const [activeTags, setActiveTags] = useState<string[]>([])
   const [workspace, setWorkspace] = useState<TimelineWorkspaceState | null>(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [activeRightTab, setActiveRightTab] = useState<'timeline' | 'editor'>('editor')
   const renameInputRef = useRef<HTMLInputElement | null>(null)
   const projectFilterInputRef = useRef<HTMLInputElement | null>(null)
   const [projectFilterKeyword, setProjectFilterKeyword] = useState('')
   const [eventVisibleCount, setEventVisibleCount] = useState(EVENT_PAGE_SIZE)
+  const [timelineZoom, setTimelineZoom] = useState(1)
+  const [timelinePan, setTimelinePan] = useState(0)
+  const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<string>>(new Set())
+  const [pendingRangeStartEventId, setPendingRangeStartEventId] = useState<string | null>(null)
+  const [selectedRangeSegmentId, setSelectedRangeSegmentId] = useState<string | null>(null)
+  const [rangeCreateMode, setRangeCreateMode] = useState(false)
+  const [dragState, setDragState] = useState<{ startX: number; currentX: number } | null>(null)
+
+  const addRangeSegment = useTimelineStore((state) => state.addRangeSegment)
+  const removeRangeSegment = useTimelineStore((state) => state.removeRangeSegment)
 
   const showNotice = (kind: NoticeKind, message: string): void => {
     setNotice({ kind, message })
@@ -160,20 +137,59 @@ function App(): React.JSX.Element {
 
   const hasMoreEvents = filteredEvents.length > visibleEvents.length
 
+  const sortedTracks = useMemo(() => {
+    if (!project) return []
+    return project.tracks.slice().sort((a, b) => a.order - b.order)
+  }, [project])
+
+  const trackEventCountMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const event of filteredEvents) {
+      map.set(event.trackId, (map.get(event.trackId) ?? 0) + 1)
+    }
+    return map
+  }, [filteredEvents])
+
+  const timelineRange = useMemo(() => {
+    if (filteredEvents.length === 0) return { min: 0, max: 1, span: 1 }
+    const values = filteredEvents.map((e) => e.date.sortValue)
+    const min = Math.min(...values)
+    const max = Math.max(...values)
+    return { min, max, span: Math.max(1, max - min) }
+  }, [filteredEvents])
+
+  const mapSortValueToAxisRatio = (sortValue: number): number => {
+    if (filteredEvents.length === 0) return 0.5
+    return Math.max(0, Math.min(1, (sortValue - timelineRange.min) / timelineRange.span))
+  }
+
+  const transformTimelineRatio = (ratio: number): number => {
+    return (ratio - 0.5) * timelineZoom + 0.5 + timelinePan
+  }
+
+  const toTimelinePercent = (ratio: number): string => {
+    const transformed = transformTimelineRatio(ratio)
+    return `${Math.max(0.02, Math.min(0.98, transformed)) * 100}%`
+  }
+
+  const timelineTicks = useMemo(() => {
+    if (filteredEvents.length === 0) return []
+    const sorted = [...filteredEvents].sort((a, b) => a.date.sortValue - b.date.sortValue)
+    const maxTicks = 6
+    const sampled = sorted.length <= maxTicks
+      ? sorted
+      : Array.from({ length: maxTicks }, (_, i) => sorted[Math.round((i * (sorted.length - 1)) / (maxTicks - 1))])
+    return sampled.map((event, i) => ({
+      id: `tick-${event.id}-${i}`,
+      ratio: mapSortValueToAxisRatio(event.date.sortValue),
+      label: event.date.displayLabel
+    }))
+  }, [filteredEvents])
+
   const selectedEventInVisible = useMemo(() => {
     if (!selectedEventId) return false
     return visibleEvents.some((event) => event.id === selectedEventId)
   }, [visibleEvents, selectedEventId])
-
-  const recentProjects = useMemo(() => {
-    if (!workspace) return []
-    const map = new Map(workspace.projects.map((item) => [item.id, item]))
-    return workspace.recentProjectIds
-      .filter((id) => id !== workspace.currentProjectId)
-      .map((id) => map.get(id))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item))
-      .slice(0, 4)
-  }, [workspace])
 
   const projectOptions = useMemo(() => {
     if (!workspace) return []
@@ -312,6 +328,117 @@ function App(): React.JSX.Element {
       setSaving(false)
     }
   }
+
+  const handleMarkRangeStart = (eventId: string): void => {
+    setPendingRangeStartEventId(eventId)
+    showNotice('info', '已设置区段起点，请选择终点事件后点击"设为终点"。')
+  }
+
+  const handleCreateRangeTo = (eventId: string): void => {
+    if (!project || !pendingRangeStartEventId) return
+
+    const startEvent = project.events.find((e) => e.id === pendingRangeStartEventId)
+    const endEvent = project.events.find((e) => e.id === eventId)
+    if (!startEvent || !endEvent) {
+      showNotice('error', '创建区段失败：起点或终点事件不存在。')
+      setPendingRangeStartEventId(null)
+      return
+    }
+
+    if (startEvent.trackId !== endEvent.trackId) {
+      showNotice('info', '当前仅支持同轨道创建区段。')
+      return
+    }
+
+    const defaultName = `${startEvent.title} - ${endEvent.title}`.slice(0, 40)
+    addRangeSegment({
+      name: defaultName,
+      startEventId: pendingRangeStartEventId,
+      endEventId: eventId,
+      trackId: startEvent.trackId,
+      color: '#CFE0FF'
+    })
+
+    setPendingRangeStartEventId(null)
+    showNotice('success', '区段已创建。')
+  }
+
+  const handleCanvasMouseDown = (e: React.MouseEvent, _trackId: string): void => {
+    if (!rangeCreateMode) return
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    setDragState({ startX: e.clientX - rect.left, currentX: e.clientX - rect.left })
+  }
+
+  const handleCanvasMouseMove = (e: React.MouseEvent): void => {
+    if (!dragState) return
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    setDragState({ ...dragState, currentX: e.clientX - rect.left })
+  }
+
+  const handleCanvasMouseUp = (e: React.MouseEvent, trackId: string): void => {
+    if (!dragState || !project) return
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const endX = e.clientX - rect.left
+    const width = rect.width
+
+    // Calculate the ratio range from the drag
+    const startRatio = Math.min(dragState.startX, endX) / width
+    const endRatio = Math.max(dragState.startX, endX) / width
+
+    // Find events in this track
+    const trackEvents = filteredEvents
+      .filter((ev) => ev.trackId === trackId)
+      .map((ev) => ({
+        event: ev,
+        ratio: mapSortValueToAxisRatio(ev.date.sortValue)
+      }))
+      .sort((a, b) => a.ratio - b.ratio)
+
+    // Find the nearest events to the drag range
+    const startEvent = trackEvents.reduce((closest, curr) => {
+      if (!closest) return curr
+      return Math.abs(curr.ratio - startRatio) < Math.abs(closest.ratio - startRatio) ? curr : closest
+    }, null as typeof trackEvents[0] | null)
+
+    const endEvent = trackEvents.reduce((closest, curr) => {
+      if (!closest) return curr
+      return Math.abs(curr.ratio - endRatio) < Math.abs(closest.ratio - endRatio) ? curr : closest
+    }, null as typeof trackEvents[0] | null)
+
+    if (startEvent && endEvent && startEvent.event.id !== endEvent.event.id) {
+      const defaultName = `${startEvent.event.title} - ${endEvent.event.title}`.slice(0, 40)
+      addRangeSegment({
+        name: defaultName,
+        startEventId: startEvent.event.id,
+        endEventId: endEvent.event.id,
+        trackId,
+        color: '#CFE0FF'
+      })
+      showNotice('success', '区段已创建。')
+    }
+
+    setDragState(null)
+  }
+
+  const visibleRangeSegments = useMemo(() => {
+    if (!project?.rangeSegments) return []
+    const eventMap = new Map(filteredEvents.map((e) => [e.id, e]))
+    return project.rangeSegments
+      .filter((seg) => eventMap.has(seg.startEventId) && eventMap.has(seg.endEventId))
+      .map((seg) => {
+        const startEvent = eventMap.get(seg.startEventId)!
+        const endEvent = eventMap.get(seg.endEventId)!
+        const leftRatio = mapSortValueToAxisRatio(startEvent.date.sortValue)
+        const rightRatio = mapSortValueToAxisRatio(endEvent.date.sortValue)
+        const left = Math.min(leftRatio, rightRatio)
+        const right = Math.max(leftRatio, rightRatio)
+        return {
+          ...seg,
+          left: Math.max(0.02, Math.min(0.98, transformTimelineRatio(left))) * 100,
+          width: Math.max(1.5, (Math.max(0.02, Math.min(0.98, transformTimelineRatio(right))) - Math.max(0.02, Math.min(0.98, transformTimelineRatio(left)))) * 100)
+        }
+      })
+  }, [project?.rangeSegments, filteredEvents])
 
   const exportProjectArtifacts = async (): Promise<void> => {
     if (!project) return
@@ -812,192 +939,117 @@ function App(): React.JSX.Element {
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-7xl px-6 py-8">
-      <header className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-100">
+    <main className="min-h-screen w-full bg-[#F9F8F5] text-[#2C2E33]">
+      <div className="flex min-h-screen w-full">
+        {/* Left Sidebar */}
+        {!companionMode && (
+          <aside
+            className={`shrink-0 bg-[#F0EFEA] text-[#4C505B] transition-all duration-300 ${
+              sidebarCollapsed ? 'w-16' : 'w-64'
+            }`}
+          >
+            <div className="flex h-full flex-col p-3">
+              <div className="mb-3 flex items-center justify-between">
+                <div className={`${sidebarCollapsed ? 'hidden' : 'block'}`}>
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-[#8B8D98]">Timeline</p>
+                  <h2 className="text-sm font-semibold text-[#2C2E33]">Workspace</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed((prev) => !prev)}
+                  className="rounded-md border border-[#DED8CD] bg-white/65 px-2 py-1 text-xs text-[#5F6470] hover:bg-white"
+                >
+                  {sidebarCollapsed ? '→' : '←'}
+                </button>
+              </div>
+
+              {!sidebarCollapsed && (
+                <div className="space-y-2 rounded-2xl border border-white/60 bg-white/65 p-2.5 backdrop-blur-md">
+                  <p className="text-[11px] text-[#8B8D98]">项目筛选</p>
+                  <input
+                    ref={projectFilterInputRef}
+                    value={projectFilterKeyword}
+                    onChange={(event) => setProjectFilterKeyword(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && projectOptions.length > 0) {
+                        event.preventDefault()
+                        void switchProject(projectOptions[0].id)
+                        return
+                      }
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setProjectFilterKeyword('')
+                      }
+                    }}
+                    placeholder="筛选项目..."
+                    className="w-full rounded-md border border-[#DED8CD] bg-[#FFFEFB] px-2 py-1.5 text-xs text-[#2C2E33] placeholder:text-[#A0A3AE]"
+                  />
+                  <p className="text-[10px] text-[#8B8D98]">匹配 {projectFilterMatchCount} 项 · Ctrl/Cmd+K</p>
+
+                  <select
+                    value={selectProjectValue}
+                    onChange={(event) => switchProject(event.target.value)}
+                    className="w-full rounded-md border border-[#DED8CD] bg-[#FFFEFB] px-2 py-1.5 text-xs text-[#2C2E33]"
+                  >
+                    {projectOptions.length === 0 && <option value="">无匹配项目</option>}
+                    {projectOptions.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button type="button" onClick={() => createProject()} className="btn-primary">新建</button>
+                    <button type="button" onClick={() => duplicateCurrentProject()} className="btn-secondary">复制</button>
+                    <button type="button" onClick={() => importProjectFromFile()} className="btn-secondary">导入</button>
+                    <button type="button" onClick={() => deleteCurrentProject()} className="btn-danger">删除</button>
+                  </div>
+
+                  <input
+                    key={project?.id ?? 'rename-project-input'}
+                    defaultValue={project?.name ?? ''}
+                    ref={renameInputRef}
+                    placeholder="输入新项目名"
+                    className="w-full rounded-md border border-[#DED8CD] bg-[#FFFEFB] px-2 py-1.5 text-xs text-[#2C2E33] placeholder:text-[#A0A3AE]"
+                  />
+                  <button type="button" onClick={() => renameCurrentProject()} className="w-full btn-secondary">
+                    重命名项目
+                  </button>
+                </div>
+              )}
+
+              {sidebarCollapsed && (
+                <div className="mt-3 flex flex-1 flex-col items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => createProject()}
+                    className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470]"
+                    title="新建项目"
+                  >+</button>
+                  <button
+                    type="button"
+                    onClick={() => projectFilterInputRef.current?.focus()}
+                    className="h-8 w-8 rounded-md border border-[#DED8CD] bg-white/70 text-xs text-[#5F6470]"
+                    title="筛选项目"
+                  >⌕</button>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* Main Content */}
+        <div className="flex min-h-screen flex-1 flex-col px-6 py-8">
+          <header className="mb-6">
+            <h1 className="text-2xl font-bold text-[#2C2E33]">
           {companionMode ? '双窗时间线编辑器 · 悬浮窗' : '双窗时间线编辑器 · Timeline Studio'}
         </h1>
-        <p className="mt-2 text-sm text-slate-400">
+        <p className="mt-2 text-sm text-[#8B8D98]">
           {companionMode
             ? '当前为极简查阅模式：仅展示时间线卡片，数据由主窗口实时同步。'
             : '当前为主窗口创作模式：可进行时间线编辑、项目管理、导出归档与小窗协同。'}
         </p>
         {!companionMode && (
           <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <section className="ui-panel lg:col-span-2">
-              <p className="ui-panel-title">项目区</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={projectFilterInputRef}
-                  value={projectFilterKeyword}
-                  onChange={(event) => {
-                    setProjectFilterKeyword(event.target.value)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && projectOptions.length > 0) {
-                      event.preventDefault()
-                      void switchProject(projectOptions[0].id)
-                      return
-                    }
-
-                    if (event.key === 'Escape') {
-                      event.preventDefault()
-                      setProjectFilterKeyword('')
-                    }
-                  }}
-                  placeholder="筛选项目..."
-                  className="w-40 rounded-md border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
-                />
-                <span className="text-[11px] text-slate-400">
-                  匹配 {projectFilterMatchCount} 项
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  Enter 切首项 · Esc 清空 · Ctrl/Cmd+K 聚焦
-                </span>
-                {projectFilterKeyword.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProjectFilterKeyword('')
-                    }}
-                    className="btn-secondary px-2 py-1 text-[11px]"
-                  >
-                    清空筛选
-                  </button>
-                )}
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <select
-                  value={selectProjectValue}
-                  onChange={(event) => {
-                    void switchProject(event.target.value)
-                  }}
-                  className="rounded-md border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
-                >
-                  {projectOptions.length === 0 && <option value="">无匹配项目</option>}
-                  {projectOptions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void createProject()
-                  }}
-                  className="btn-primary"
-                >
-                  新建项目
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void duplicateCurrentProject()
-                  }}
-                  className="btn-secondary"
-                >
-                  复制项目
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void importProjectFromFile()
-                  }}
-                  className="btn-secondary"
-                >
-                  导入项目(JSON)
-                </button>
-                <input
-                  key={project?.id ?? 'rename-project-input'}
-                  defaultValue={project?.name ?? ''}
-                  ref={renameInputRef}
-                  placeholder="输入新项目名"
-                  className="w-44 rounded-md border border-slate-600 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    void renameCurrentProject()
-                  }}
-                  className="btn-secondary"
-                >
-                  重命名项目
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void deleteCurrentProject()
-                  }}
-                  className="btn-danger"
-                >
-                  删除项目
-                </button>
-
-                {recentProjects.length > 0 && (
-                  <div className="ml-1 flex flex-wrap items-center gap-1.5 border-l border-slate-700 pl-2">
-                    <span className="text-[11px] text-slate-400">最近：</span>
-                    {recentProjects.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          void switchProject(item.id)
-                        }}
-                        className="max-w-[120px] truncate rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                        title={item.name}
-                      >
-                        {item.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {projectFilterKeyword.trim().length > 0 && (
-                  <div className="w-full rounded-md border border-slate-700 bg-slate-950/40 p-2">
-                    {projectOptions.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {projectOptions.slice(0, 8).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              void switchProject(item.id)
-                            }}
-                            className="max-w-[180px] truncate rounded-md border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                            title={item.name}
-                          >
-                            {splitHighlightSegments(item.name, projectFilterKeyword).map(
-                              (segment, index) => (
-                                <span
-                                  key={`${item.id}-${index}`}
-                                  className={
-                                    segment.matched ? 'font-semibold text-emerald-200' : undefined
-                                  }
-                                >
-                                  {segment.text}
-                                </span>
-                              )
-                            )}
-                          </button>
-                        ))}
-                        {projectOptions.length > 8 && (
-                          <span className="text-[11px] text-slate-400">
-                            还有 {projectOptions.length - 8} 项，请继续输入筛选词
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-amber-300">
-                        无匹配项目，请修改关键词或清空筛选。
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </section>
-
             <section className="ui-panel">
               <p className="ui-panel-title">数据安全区</p>
               <div className="flex flex-wrap items-center gap-2">
@@ -1136,17 +1188,17 @@ function App(): React.JSX.Element {
         )}
       </header>
 
-      <section className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-        {loading && <p className="text-slate-300">正在读取本地项目数据...</p>}
+      <section className="rounded-2xl border border-white/60 bg-white/70 p-4 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md">
+        {loading && <p className="text-[#8B8D98]">正在读取本地项目数据...</p>}
 
         {!loading && notice && (
           <p
             className={`notice-base ${
               notice?.kind === 'success'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                ? 'border-[#A3BCA9] bg-[#DCEFD9] text-[#2C5F3A]'
                 : notice?.kind === 'info'
-                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                  : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                  ? 'border-[#A5B4CD] bg-[#EEF2F8] text-[#44506A]'
+                  : 'border-[#E3C8C8] bg-[#FDF3F3] text-[#8A5A5A]'
             }`}
           >
             {notice?.message}
@@ -1154,9 +1206,9 @@ function App(): React.JSX.Element {
         )}
 
         {!loading && !companionMode && lastExportArtifacts && (
-          <div className="ui-panel mt-3 border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-100">
+          <div className="ui-panel mt-3 border-[#A3BCA9] bg-[#DCEFD9] text-xs text-[#2C5F3A]">
             <div className="mb-2 font-medium">最近一次导出产物</div>
-            <div className="space-y-1 text-emerald-200/90">
+            <div className="space-y-1 text-[#3A7D4E]">
               <p>JSON：{lastExportArtifacts.jsonPath}</p>
               <p>HTML：{lastExportArtifacts.htmlPath}</p>
               <p>MD：{lastExportArtifacts.mdPath}</p>
@@ -1244,30 +1296,30 @@ function App(): React.JSX.Element {
         )}
 
         {!loading && !companionMode && storageStats && (
-          <div className="ui-panel mt-3 border-purple-500/40 bg-purple-500/10 text-xs text-purple-100">
+          <div className="ui-panel mt-3 border-[#C4B5E0] bg-[#F0EBF8] text-xs text-[#4A3D6B]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="font-medium">存储与文件诊断</div>
-              <div className="text-[11px] text-purple-200/80">
+              <div className="text-[11px] text-[#7B6FA0]">
                 生成时间：{new Date(storageStats.generatedAt).toLocaleString()}
               </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
-              <div className="rounded-md border border-purple-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-purple-200/70">运行时总占用</div>
-                <div className="mt-1 text-sm font-semibold text-purple-100">
+              <div className="rounded-md border border-[#C4B5E0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#7B6FA0]">运行时总占用</div>
+                <div className="mt-1 text-sm font-semibold text-[#4A3D6B]">
                   {formatBytes(storageStats.totalRuntimeSizeBytes)}
                 </div>
               </div>
-              <div className="rounded-md border border-purple-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-purple-200/70">项目 / 事件</div>
-                <div className="mt-1 text-sm font-semibold text-purple-100">
+              <div className="rounded-md border border-[#C4B5E0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#7B6FA0]">项目 / 事件</div>
+                <div className="mt-1 text-sm font-semibold text-[#4A3D6B]">
                   {storageStats.projectCount} / {storageStats.eventCount}
                 </div>
               </div>
-              <div className="rounded-md border border-purple-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-purple-200/70">运行时根目录</div>
+              <div className="rounded-md border border-[#C4B5E0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#7B6FA0]">运行时根目录</div>
                 <div
-                  className="mt-1 truncate text-[11px] text-purple-100"
+                  className="mt-1 truncate text-[11px] text-[#4A3D6B]"
                   title={storageStats.runtimeDataRoot}
                 >
                   {storageStats.runtimeDataRoot}
@@ -1276,8 +1328,8 @@ function App(): React.JSX.Element {
             </div>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[620px] text-left text-[11px]">
-                <thead className="text-purple-200/80">
-                  <tr className="border-b border-purple-400/20">
+                <thead className="text-[#7B6FA0]">
+                  <tr className="border-b border-[#C4B5E0]/20">
                     <th className="py-1 pr-3">类型</th>
                     <th className="py-1 pr-3">大小</th>
                     <th className="py-1 pr-3">文件</th>
@@ -1290,7 +1342,7 @@ function App(): React.JSX.Element {
                   {storageStats.entries.map((entry) => (
                     <tr
                       key={entry.key}
-                      className="border-b border-purple-400/10 text-purple-100/90"
+                      className="border-b border-[#C4B5E0]/10 text-[#4A3D6B]"
                     >
                       <td className="py-1 pr-3 font-medium">{entry.label}</td>
                       <td className="py-1 pr-3">{formatBytes(entry.sizeBytes)}</td>
@@ -1330,40 +1382,40 @@ function App(): React.JSX.Element {
         )}
 
         {!loading && !companionMode && cleanupPreview && (
-          <div className="ui-panel mt-3 border-orange-500/40 bg-orange-500/10 text-xs text-orange-100">
+          <div className="ui-panel mt-3 border-[#E8C4A0] bg-[#FDF3E8] text-xs text-[#6B4D2E]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="font-medium">
                 清理预览 · {getCleanupTargetLabel(cleanupPreview.target)}
               </div>
-              <div className="text-[11px] text-orange-200/80">
+              <div className="text-[11px] text-[#A07D5A]">
                 生成时间：{new Date(cleanupPreview.generatedAt).toLocaleString()}
               </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
-              <div className="rounded-md border border-orange-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-orange-200/70">候选项</div>
-                <div className="mt-1 text-sm font-semibold text-orange-100">
+              <div className="rounded-md border border-[#E8C4A0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A07D5A]">候选项</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B4D2E]">
                   {cleanupPreview.items.length}
                 </div>
               </div>
-              <div className="rounded-md border border-orange-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-orange-200/70">预计释放</div>
-                <div className="mt-1 text-sm font-semibold text-orange-100">
+              <div className="rounded-md border border-[#E8C4A0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A07D5A]">预计释放</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B4D2E]">
                   {formatBytes(cleanupPreview.totalSizeBytes)}
                 </div>
               </div>
-              <div className="rounded-md border border-orange-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-orange-200/70">保留最新</div>
-                <div className="mt-1 text-sm font-semibold text-orange-100">
+              <div className="rounded-md border border-[#E8C4A0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A07D5A]">保留最新</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B4D2E]">
                   {cleanupPreview.keepLatest} 项
                 </div>
               </div>
             </div>
-            <div className="mt-3 max-h-48 overflow-auto rounded-md border border-orange-400/20 bg-slate-950/30">
+            <div className="mt-3 max-h-48 overflow-auto rounded-md border border-[#E8C4A0]/20 bg-white/50">
               {cleanupPreview.items.length > 0 ? (
                 <table className="w-full min-w-[620px] text-left text-[11px]">
-                  <thead className="text-orange-200/80">
-                    <tr className="border-b border-orange-400/20">
+                  <thead className="text-[#A07D5A]">
+                    <tr className="border-b border-[#E8C4A0]/20">
                       <th className="py-1 pl-2 pr-3">项目</th>
                       <th className="py-1 pr-3">大小</th>
                       <th className="py-1 pr-3">文件</th>
@@ -1375,7 +1427,7 @@ function App(): React.JSX.Element {
                     {cleanupPreview.items.slice(0, 50).map((item) => (
                       <tr
                         key={item.key}
-                        className="border-b border-orange-400/10 text-orange-100/90"
+                        className="border-b border-[#E8C4A0]/10 text-[#6B4D2E]"
                       >
                         <td className="py-1 pl-2 pr-3 font-medium">{item.label}</td>
                         <td className="py-1 pr-3">{formatBytes(item.sizeBytes)}</td>
@@ -1389,11 +1441,11 @@ function App(): React.JSX.Element {
                   </tbody>
                 </table>
               ) : (
-                <p className="p-2 text-orange-100/80">暂无可清理项目。</p>
+                <p className="p-2 text-[#A07D5A]">暂无可清理项目。</p>
               )}
             </div>
             {cleanupPreview.items.length > 50 && (
-              <p className="mt-1 text-[11px] text-orange-200/70">
+              <p className="mt-1 text-[11px] text-[#A07D5A]">
                 仅展示前 50 项，其余将在执行时一并处理。
               </p>
             )}
@@ -1422,44 +1474,44 @@ function App(): React.JSX.Element {
         )}
 
         {!loading && !companionMode && resourceIndex && (
-          <div className="ui-panel mt-3 border-pink-500/40 bg-pink-500/10 text-xs text-pink-100">
+          <div className="ui-panel mt-3 border-[#E0A5C0] bg-[#FDF0F5] text-xs text-[#6B2E4A]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="font-medium">资源索引与去重诊断</div>
-              <div className="text-[11px] text-pink-200/80">
+              <div className="text-[11px] text-[#A05A7A]">
                 生成时间：{new Date(resourceIndex.generatedAt).toLocaleString()}
               </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-4">
-              <div className="rounded-md border border-pink-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-pink-200/70">资源文件</div>
-                <div className="mt-1 text-sm font-semibold text-pink-100">
+              <div className="rounded-md border border-[#E0A5C0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A05A7A]">资源文件</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B2E4A]">
                   {resourceIndex.totalFileCount}
                 </div>
               </div>
-              <div className="rounded-md border border-pink-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-pink-200/70">资源总占用</div>
-                <div className="mt-1 text-sm font-semibold text-pink-100">
+              <div className="rounded-md border border-[#E0A5C0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A05A7A]">资源总占用</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B2E4A]">
                   {formatBytes(resourceIndex.totalSizeBytes)}
                 </div>
               </div>
-              <div className="rounded-md border border-pink-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-pink-200/70">重复文件 / 预计冗余</div>
-                <div className="mt-1 text-sm font-semibold text-pink-100">
+              <div className="rounded-md border border-[#E0A5C0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A05A7A]">重复文件 / 预计冗余</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B2E4A]">
                   {resourceIndex.duplicateFileCount} /{' '}
                   {formatBytes(resourceIndex.duplicateSizeBytes)}
                 </div>
               </div>
-              <div className="rounded-md border border-pink-400/30 bg-slate-950/30 p-2">
-                <div className="text-[11px] text-pink-200/70">已引用 / 未引用</div>
-                <div className="mt-1 text-sm font-semibold text-pink-100">
+              <div className="rounded-md border border-[#E0A5C0]/30 bg-white/50 p-2">
+                <div className="text-[11px] text-[#A05A7A]">已引用 / 未引用</div>
+                <div className="mt-1 text-sm font-semibold text-[#6B2E4A]">
                   {resourceIndex.referencedFileCount} / {resourceIndex.unreferencedFileCount}
                 </div>
               </div>
             </div>
-            <div className="mt-3 max-h-56 overflow-auto rounded-md border border-pink-400/20 bg-slate-950/30">
+            <div className="mt-3 max-h-56 overflow-auto rounded-md border border-[#E0A5C0]/20 bg-white/50">
               <table className="w-full min-w-[760px] text-left text-[11px]">
-                <thead className="text-pink-200/80">
-                  <tr className="border-b border-pink-400/20">
+                <thead className="text-[#A05A7A]">
+                  <tr className="border-b border-[#E0A5C0]/20">
                     <th className="py-1 pl-2 pr-3">类型</th>
                     <th className="py-1 pr-3">文件名</th>
                     <th className="py-1 pr-3">大小</th>
@@ -1470,7 +1522,7 @@ function App(): React.JSX.Element {
                 </thead>
                 <tbody>
                   {resourceIndex.entries.slice(0, 80).map((entry) => (
-                    <tr key={entry.key} className="border-b border-pink-400/10 text-pink-100/90">
+                    <tr key={entry.key} className="border-b border-[#E0A5C0]/10 text-[#6B2E4A]">
                       <td className="py-1 pl-2 pr-3">
                         {entry.kind === 'cover-image' ? '封面图' : '正文图'}
                       </td>
@@ -1494,7 +1546,7 @@ function App(): React.JSX.Element {
               </table>
             </div>
             {resourceIndex.entries.length > 80 && (
-              <p className="mt-1 text-[11px] text-pink-200/70">仅展示前 80 个资源文件。</p>
+              <p className="mt-1 text-[11px] text-[#A05A7A]">仅展示前 80 个资源文件。</p>
             )}
             <div className="mt-2 flex flex-wrap gap-2">
               <button
@@ -1521,7 +1573,7 @@ function App(): React.JSX.Element {
         )}
 
         {!loading && !project && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
+          <div className="rounded-lg border border-[#E8C4A0] bg-[#FDF3E8] p-3 text-sm text-[#6B4D2E]">
             未读取到可用项目数据。请重启应用后重试。
           </div>
         )}
@@ -1549,10 +1601,13 @@ function App(): React.JSX.Element {
                 onQuickAdd={quickAddFromCompanion}
                 onRemove={removeSelectedEvent}
                 onSave={saveProject}
+                pendingRangeStartEventId={pendingRangeStartEventId}
+                onMarkRangeStart={handleMarkRangeStart}
+                onCreateRangeTo={handleCreateRangeTo}
               />
 
               {!companionMode && (
-                <div className="ml-1 text-[11px] text-slate-400">
+                <div className="ml-1 text-[11px] text-[#8B8D98]">
                   当前展示 {visibleEvents.length} / {filteredEvents.length} 个事件
                   {hasMoreEvents && (
                     <button
@@ -1560,7 +1615,7 @@ function App(): React.JSX.Element {
                       onClick={() => {
                         setEventVisibleCount((prev) => prev + EVENT_PAGE_SIZE)
                       }}
-                      className="ml-2 rounded border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-700"
+                      className="ml-2 rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[11px] text-[#5F6470] hover:bg-white"
                     >
                       加载更多（+{EVENT_PAGE_SIZE}）
                     </button>
@@ -1570,24 +1625,294 @@ function App(): React.JSX.Element {
             </div>
 
             {!companionMode && (
-              <Suspense
-                fallback={
-                  <section className="rounded-lg border border-slate-700 bg-slate-950/70 p-4">
-                    <p className="text-sm text-slate-400">正在加载编辑器...</p>
+              <div className="space-y-4">
+                {/* Tab Bar */}
+                <div className="flex items-center gap-1.5 rounded-xl border border-[#E6E0D4] bg-[#FFFEFB]/85 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveRightTab('timeline')}
+                    className={`rounded-lg px-3 py-1 text-xs transition ${
+                      activeRightTab === 'timeline'
+                        ? 'bg-[#EEF2F8] text-[#44506A]'
+                        : 'text-[#7C8190] hover:bg-[#F5F2EB]'
+                    }`}
+                  >
+                    时间线画布
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveRightTab('editor')}
+                    className={`rounded-lg px-3 py-1 text-xs transition ${
+                      activeRightTab === 'editor'
+                        ? 'bg-[#EEF2F8] text-[#44506A]'
+                        : 'text-[#7C8190] hover:bg-[#F5F2EB]'
+                    }`}
+                  >
+                    事件编辑器
+                  </button>
+                </div>
+
+                {/* Tab Content */}
+                {activeRightTab === 'timeline' && (
+                  <section className="rounded-2xl border border-white/60 bg-white/70 p-4 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-[#2C2E33]">多轨时间线画布</h3>
+                      <span className="text-[11px] text-[#8B8D98]">共享时间尺（项目单一历法）</span>
+                    </div>
+
+                    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_200px]">
+                      <div>
+                        {filteredEvents.length > 0 ? (
+                          <>
+                            {/* Master Ruler */}
+                            <div className="sticky top-0 z-10 mb-3 overflow-hidden rounded-xl border border-white/60 bg-white/70 px-3 py-2 backdrop-blur-md">
+                              <div className="relative h-8">
+                                <div className="absolute inset-x-0 top-3 h-px bg-gradient-to-r from-[#D8D1C5] via-[#CFC7B8] to-[#D8D1C5]" />
+                                {timelineTicks.map((tick) => (
+                                  <div
+                                    key={tick.id}
+                                    className="absolute top-0 -translate-x-1/2 text-[10px] text-[#8B8D98]"
+                                    style={{ left: toTimelinePercent(tick.ratio) }}
+                                  >
+                                    <div className="mb-1 h-2 w-px bg-[#CFC7B8]" />
+                                    {tick.label}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Track Rows */}
+                            <div className="space-y-3">
+                              {sortedTracks.map((track) => {
+                                const count = trackEventCountMap.get(track.id) ?? 0
+                                if (count === 0) return null
+                                const isCollapsed = collapsedTrackIds.has(track.id)
+                                const trackEvents = filteredEvents
+                                  .filter((e) => e.trackId === track.id)
+                                  .slice(0, 6)
+                                  .map((e) => ({ event: e, ratio: mapSortValueToAxisRatio(e.date.sortValue) }))
+                                  .sort((a, b) => a.ratio - b.ratio)
+
+                                return (
+                                  <div
+                                    key={track.id}
+                                    className="rounded-xl border border-[#E6E0D4] bg-[#FFFEFB]/80 p-3"
+                                  >
+                                    <div className="mb-2 flex items-center justify-between">
+                                      <div className="flex items-center gap-2">
+                                        <p className="text-xs font-medium text-[#4F5563]">{track.name}</p>
+                                        <span className="text-[10px] text-[#8B8D98]">{count} 个事件</span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCollapsedTrackIds((prev) => {
+                                            const next = new Set(prev)
+                                            if (next.has(track.id)) next.delete(track.id)
+                                            else next.add(track.id)
+                                            return next
+                                          })
+                                        }}
+                                        className="rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[10px] text-[#5F6470] hover:bg-white"
+                                      >
+                                        {isCollapsed ? '展开' : '折叠'}
+                                      </button>
+                                    </div>
+                                    {isCollapsed ? (
+                                      <p className="text-[11px] text-[#9AA0AD]">已折叠，包含 {count} 个事件</p>
+                                    ) : (
+                                      <div
+                                        className={`relative h-16 overflow-hidden ${rangeCreateMode ? 'cursor-crosshair' : ''}`}
+                                        onMouseDown={(e) => handleCanvasMouseDown(e, track.id)}
+                                        onMouseMove={handleCanvasMouseMove}
+                                        onMouseUp={(e) => handleCanvasMouseUp(e, track.id)}
+                                      >
+                                        <div className="absolute inset-x-0 top-6 h-px bg-gradient-to-r from-[#DCD5C8] via-[#BFC9D9] to-[#DCD5C8]" />
+                                        {/* Drag Preview */}
+                                        {dragState && (
+                                          <div
+                                            className="absolute top-0 h-full bg-[#A5B4CD]/20 border border-[#A5B4CD]/40"
+                                            style={{
+                                              left: `${Math.min(dragState.startX, dragState.currentX)}px`,
+                                              width: `${Math.abs(dragState.currentX - dragState.startX)}px`
+                                            }}
+                                          />
+                                        )}
+                                        {/* Range Segments */}
+                                        {visibleRangeSegments
+                                          .filter((seg) => seg.trackId === track.id)
+                                          .map((seg) => (
+                                            <div
+                                              key={seg.id}
+                                              className="absolute rounded border"
+                                              style={{
+                                                left: `${seg.left}%`,
+                                                width: `${seg.width}%`,
+                                                top: '36px',
+                                                height: '10px',
+                                                backgroundColor: `${seg.color || '#CFE0FF'}88`,
+                                                borderColor: selectedRangeSegmentId === seg.id ? '#6F86BC' : (seg.color || '#CFE0FF')
+                                              }}
+                                              title={`${seg.name}${seg.summary ? `：${seg.summary}` : ''}`}
+                                              onClick={() => setSelectedRangeSegmentId(seg.id === selectedRangeSegmentId ? null : seg.id)}
+                                            />
+                                          ))}
+                                        {trackEvents.map(({ event, ratio }) => {
+                                          const isSelected = selectedEvent?.id === event.id
+                                          return (
+                                            <button
+                                              key={event.id}
+                                              type="button"
+                                              onClick={() => selectEvent(event.id)}
+                                              onDoubleClick={() => setActiveRightTab('editor')}
+                                              className="absolute -translate-x-1/2"
+                                              style={{ left: toTimelinePercent(ratio), top: '4px' }}
+                                              title={`${event.date.displayLabel} · ${event.title}`}
+                                            >
+                                              <span className={`block h-2.5 w-2.5 rounded-full border ${isSelected ? 'border-[#5F82BC] bg-[#DCE8FB] shadow-[0_0_0_3px_rgba(95,130,188,0.16)]' : 'border-[#9FB0CC] bg-[#EDF1F8]'}`} />
+                                              <span className={`mt-1 block max-w-[80px] truncate text-[10px] ${isSelected ? 'font-medium text-[#4A5A79]' : 'text-[#6F7482]'}`}>{event.title}</span>
+                                            </button>
+                                          )
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-xs text-[#8B8D98]">暂无事件，先在左侧新增事件。</p>
+                        )}
+                      </div>
+
+                      {/* Console Panel */}
+                      <aside className="xl:sticky xl:top-3 xl:self-start h-fit rounded-2xl border border-white/70 bg-white/78 p-2.5 shadow-[0_10px_28px_rgb(0,0,0,0.08)] backdrop-blur-md">
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#8B8D98]">控制台</p>
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                          <button type="button" onClick={() => setTimelineZoom((p) => Math.max(0.3, +(p - 0.2).toFixed(2)))} className="rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[11px] text-[#5F6470] hover:bg-white">－</button>
+                          <button type="button" onClick={() => setTimelineZoom((p) => Math.min(4.0, +(p + 0.2).toFixed(2)))} className="rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[11px] text-[#5F6470] hover:bg-white">＋</button>
+                          <button type="button" onClick={() => setTimelinePan((p) => Math.max(-0.5, +(p - 0.06).toFixed(3)))} className="rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[11px] text-[#5F6470] hover:bg-white">←</button>
+                          <button type="button" onClick={() => setTimelinePan((p) => Math.min(0.5, +(p + 0.06).toFixed(3)))} className="rounded border border-[#DED8CD] bg-[#FAF8F3] px-2 py-0.5 text-[11px] text-[#5F6470] hover:bg-white">→</button>
+                          <button type="button" onClick={() => { setTimelineZoom(1); setTimelinePan(0) }} className="rounded border border-[#C7CFE0] bg-[#EEF2F8] px-2 py-0.5 text-[11px] text-[#5E6980] hover:bg-[#E5ECF6]">复位</button>
+                        </div>
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px] text-[#7E8391]">
+                          <span className="rounded border border-[#E3DDD2] bg-[#FBF9F4] px-1.5 py-0.5">Zoom {timelineZoom.toFixed(2)}x</span>
+                          <span className="rounded border border-[#E3DDD2] bg-[#FBF9F4] px-1.5 py-0.5">Pan {timelinePan.toFixed(2)}</span>
+                        </div>
+
+                        {/* Range Create Mode Toggle */}
+                        <div className="mb-2 rounded-md border border-[#E6E0D4] bg-[#FFFEFB]/80 p-2">
+                          <div className="mb-1 flex items-center justify-between">
+                            <p className="text-[11px] text-[#6B7280]">区段创建模式</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRangeCreateMode((prev) => !prev)
+                                setPendingRangeStartEventId(null)
+                              }}
+                              className={`rounded border px-2 py-0.5 text-[10px] ${
+                                rangeCreateMode
+                                  ? 'border-[#B8D5C1] bg-[#EAF5ED] text-[#45614D]'
+                                  : 'border-[#D9D4C8] bg-[#F6F2E9] text-[#6D6A63]'
+                              }`}
+                            >
+                              {rangeCreateMode ? '已开启' : '未开启'}
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-[#8B8D98]">
+                            开启后可在画布上拖拽创建区段，或使用左侧"设起点/设终点"。
+                          </p>
+                        </div>
+
+                        <div className="max-h-32 space-y-1 overflow-auto pr-1">
+                          {sortedTracks.map((track) => (
+                            <div key={track.id} className="flex items-center justify-between rounded-md border border-[#DCD6CA] bg-[#FFFEFB]/92 px-2 py-1 text-[11px] text-[#4F5563]">
+                              <span className="truncate pr-2">{track.name}</span>
+                              <span className="text-[10px] text-[#8B8D98]">{trackEventCountMap.get(track.id) ?? 0}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Range Segment Management */}
+                        {project?.rangeSegments && project.rangeSegments.length > 0 && (
+                          <div className="mt-2 rounded-md border border-[#E6E0D4] bg-[#FFFEFB]/80 p-2">
+                            <p className="mb-1 text-[11px] text-[#6B7280]">区段管理</p>
+                            <div className="max-h-24 space-y-1 overflow-auto pr-1">
+                              {project.rangeSegments.map((seg) => (
+                                <div
+                                  key={seg.id}
+                                  className={`flex items-center justify-between rounded border px-2 py-1 text-[10px] ${
+                                    selectedRangeSegmentId === seg.id
+                                      ? 'border-[#9FB0CC] bg-[#EDF1F8] text-[#4E5A73]'
+                                      : 'border-[#E4DED2] bg-[#FFFEFB] text-[#6E7482]'
+                                  }`}
+                                  onClick={() => setSelectedRangeSegmentId(seg.id === selectedRangeSegmentId ? null : seg.id)}
+                                >
+                                  <span className="truncate pr-2">{seg.name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      removeRangeSegment(seg.id)
+                                      if (selectedRangeSegmentId === seg.id) setSelectedRangeSegmentId(null)
+                                    }}
+                                    className="text-[#8A5A5A] hover:text-[#6B3A3A]"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedRangeSegmentId && project?.rangeSegments && (
+                          <div className="mt-2 rounded-md border border-[#D8D7E8] bg-[#F7F8FC] p-2">
+                            <p className="text-[11px] font-medium text-[#565E78]">选中区段</p>
+                            <p className="mt-1 text-[10px] text-[#6E7482]">
+                              {project.rangeSegments.find((s) => s.id === selectedRangeSegmentId)?.name ?? '未知'}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                removeRangeSegment(selectedRangeSegmentId)
+                                setSelectedRangeSegmentId(null)
+                              }}
+                              className="mt-1 rounded border border-[#E3C8C8] bg-[#FDF3F3] px-2 py-0.5 text-[10px] text-[#8A5A5A] hover:bg-[#F9E9E9]"
+                            >
+                              删除区段
+                            </button>
+                          </div>
+                        )}
+                      </aside>
+                    </div>
                   </section>
-                }
-              >
-                <EventEditorPanel
-                  event={selectedEvent}
-                  onUpdate={updateSelectedEvent}
-                  onSelectCoverImage={selectCoverImageForSelectedEvent}
-                  onRequestInsertInlineImage={selectInlineImageForContent}
-                />
-              </Suspense>
+                )}
+
+                {activeRightTab === 'editor' && (
+                  <Suspense
+                    fallback={
+                      <section className="rounded-lg border border-[#E4DED2] bg-white/70 p-4">
+                        <p className="text-sm text-[#8B8D98]">正在加载编辑器...</p>
+                      </section>
+                    }
+                  >
+                    <EventEditorPanel
+                      event={selectedEvent}
+                      onUpdate={updateSelectedEvent}
+                      onSelectCoverImage={selectCoverImageForSelectedEvent}
+                      onRequestInsertInlineImage={selectInlineImageForContent}
+                    />
+                  </Suspense>
+                )}
+              </div>
             )}
           </div>
         )}
       </section>
+      </div>
+      </div>
     </main>
   )
 }

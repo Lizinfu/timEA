@@ -5,42 +5,42 @@
 @tailwind utilities;
 
 body {
-  @apply bg-slate-950 text-slate-100;
+  @apply bg-[#F9F8F5] text-[#2C2E33];
 }
 
 :root {
-  --bg-canvas: #020617;
-  --bg-panel: #0b1220;
-  --bg-elevated: #111827;
-  --line-default: rgb(51 65 85 / 0.7);
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-tertiary: #94a3b8;
-  --accent-success: #34d399;
-  --accent-info: #22d3ee;
-  --accent-warning: #f59e0b;
-  --accent-danger: #fb7185;
+  --bg-canvas: #F9F8F5;
+  --bg-panel: #FFFFFF;
+  --bg-elevated: #F0EFEA;
+  --line-default: #E6E0D4;
+  --text-primary: #2C2E33;
+  --text-secondary: #6B7280;
+  --text-tertiary: #8B8D98;
+  --accent-success: #4ADE80;
+  --accent-info: #60A5FA;
+  --accent-warning: #FBBF24;
+  --accent-danger: #FB7185;
 }
 
 @layer components {
   .ui-panel {
-    @apply rounded-xl border border-slate-700/80 bg-slate-900/55 p-3;
+    @apply rounded-2xl border border-white/60 bg-white/70 p-3 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md;
   }
 
   .ui-panel-title {
-    @apply mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300;
+    @apply mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8B8D98];
   }
 
   .btn-primary {
-    @apply rounded-md border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30;
+    @apply rounded-md border border-[#A3BCA9] bg-[#DCEFD9] px-3 py-1.5 text-xs font-medium text-[#2C5F3A] transition hover:bg-[#D0E8CF];
   }
 
   .btn-secondary {
-    @apply rounded-md border border-slate-600 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700;
+    @apply rounded-md border border-[#DED8CD] bg-[#FAF8F3] px-3 py-1.5 text-xs font-medium text-[#5F6470] transition hover:bg-white;
   }
 
   .btn-danger {
-    @apply rounded-md border border-rose-400/60 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/30;
+    @apply rounded-md border border-[#E3C8C8] bg-[#FDF3F3] px-3 py-1.5 text-xs font-medium text-[#8A5A5A] transition hover:bg-[#F9E9E9];
   }
 
   .notice-base {
@@ -54,11 +54,11 @@ body {
 
 .tiptap-content p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  @apply pointer-events-none float-left h-0 text-slate-500;
+  @apply pointer-events-none float-left h-0 text-[#C8CAD0];
 }
 
 .tiptap-content h2 {
-  @apply mb-2 mt-4 text-xl font-semibold text-slate-100;
+  @apply mb-2 mt-4 text-xl font-semibold text-[#2C2E33];
 }
 
 .tiptap-content p {
@@ -79,23 +79,23 @@ body {
 }
 
 .tiptap-content blockquote {
-  @apply my-3 border-l-4 border-indigo-400/60 bg-slate-800/60 px-3 py-2 text-slate-200;
+  @apply my-3 border-l-4 border-[#A5B4CD] bg-[#EEF2F8] px-3 py-2 text-[#44506A];
 }
 
 .tiptap-content pre {
-  @apply my-3 overflow-x-auto rounded-md border border-slate-700 bg-slate-950 p-3 text-xs text-emerald-300;
+  @apply my-3 overflow-x-auto rounded-md border border-[#E6E0D4] bg-[#F0EFEA] p-3 text-xs text-[#2C5F3A];
 }
 
 .tiptap-content code {
-  @apply rounded bg-slate-800 px-1 py-0.5 text-[0.92em] text-emerald-300;
+  @apply rounded bg-[#EEF2F8] px-1 py-0.5 text-[0.92em] text-[#2C5F3A];
 }
 
 .tiptap-content hr {
-  @apply my-4 border-slate-700;
+  @apply my-4 border-[#E6E0D4];
 }
 
 .tiptap-content a {
-  @apply text-cyan-300 underline decoration-cyan-500/60 underline-offset-2;
+  @apply text-[#5B8DB8] underline decoration-[#A5B4CD] underline-offset-2;
 }
 
 .tiptap-content .tableWrapper {
@@ -103,23 +103,23 @@ body {
 }
 
 .tiptap-content table {
-  @apply w-full border-collapse overflow-hidden rounded-md border border-slate-700;
+  @apply w-full border-collapse overflow-hidden rounded-md border border-[#E6E0D4];
 }
 
 .tiptap-content th,
 .tiptap-content td {
-  @apply min-w-[88px] border border-slate-700 px-2 py-1.5 align-top;
+  @apply min-w-[88px] border border-[#E6E0D4] px-2 py-1.5 align-top;
 }
 
 .tiptap-content th {
-  @apply bg-slate-800 font-semibold text-slate-100;
+  @apply bg-[#F0EFEA] font-semibold text-[#2C2E33];
 }
 
 .tiptap-content td {
-  @apply bg-slate-900 text-slate-200;
+  @apply bg-white text-[#4C505B];
 }
 
 .tiptap-content .selectedCell::after {
   content: '';
-  @apply pointer-events-none absolute inset-0 bg-indigo-500/20;
+  @apply pointer-events-none absolute inset-0 bg-[#A5B4CD]/20;
 }

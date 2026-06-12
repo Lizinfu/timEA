@@ -12,9 +12,6 @@ interface EventEditorPanelProps {
 function EventEditorPanel(props: EventEditorPanelProps): React.JSX.Element {
   const { event, onUpdate, onSelectCoverImage, onRequestInsertInlineImage } = props
   const [coverPreviewSrc, setCoverPreviewSrc] = useState<string | null>(null)
-  const [coverPreviewMessage, setCoverPreviewMessage] = useState<string | null>(null)
-  const inputClassName =
-    'w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500/30'
 
   useEffect(() => {
     let active = true
@@ -22,35 +19,20 @@ function EventEditorPanel(props: EventEditorPanelProps): React.JSX.Element {
     const run = async (): Promise<void> => {
       if (!event?.coverImagePath) {
         setCoverPreviewSrc(null)
-        setCoverPreviewMessage(null)
         return
       }
 
       try {
         const exists = await window.api.checkFileExists(event.coverImagePath)
         if (!exists) {
-          if (active) {
-            setCoverPreviewSrc(null)
-            setCoverPreviewMessage('当前封面路径已失效（文件不存在），请重新选择图片。')
-          }
+          if (active) setCoverPreviewSrc(null)
           return
         }
 
         const resolved = await window.api.resolveCoverImage(event.coverImagePath)
-        if (active) {
-          if (resolved) {
-            setCoverPreviewSrc(resolved)
-            setCoverPreviewMessage(null)
-          } else {
-            setCoverPreviewSrc(null)
-            setCoverPreviewMessage('图片解析失败，请重新选择图片。')
-          }
-        }
+        if (active) setCoverPreviewSrc(resolved ?? null)
       } catch {
-        if (active) {
-          setCoverPreviewSrc(null)
-          setCoverPreviewMessage('图片读取失败，请重新选择图片。')
-        }
+        if (active) setCoverPreviewSrc(null)
       }
     }
 
@@ -63,86 +45,59 @@ function EventEditorPanel(props: EventEditorPanelProps): React.JSX.Element {
 
   if (!event) {
     return (
-      <section className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4 shadow-[0_8px_24px_rgba(2,6,23,0.35)]">
-        <p className="text-sm text-slate-400">请先在左侧选择或新增事件。</p>
+      <section className="rounded-2xl border border-white/60 bg-white/70 p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md">
+        <p className="text-sm text-[#8B8D98]">请先在左侧选择或新增事件。</p>
       </section>
     )
   }
 
   return (
-    <section className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4 shadow-[0_8px_24px_rgba(2,6,23,0.35)]">
-      <div className="space-y-4">
-        <div className="ui-panel !bg-slate-900/45 !p-3">
-          <p className="ui-panel-title">事件基础信息</p>
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="text-sm">
-              <span className="mb-1 block text-slate-300">显示时间</span>
-              <input
-                value={event.date.displayLabel}
-                onChange={(e) =>
-                  onUpdate((target) => ({
-                    ...target,
-                    date: { ...target.date, displayLabel: e.target.value },
-                    updatedAt: Date.now()
-                  }))
-                }
-                className={inputClassName}
-              />
-            </label>
-
-            <label className="text-sm">
-              <span className="mb-1 block text-slate-300">排序值 sortValue</span>
-              <input
-                type="number"
-                value={event.date.sortValue}
-                onChange={(e) => {
-                  const nextValue = Number.parseFloat(e.target.value)
-                  onUpdate((target) => ({
-                    ...target,
-                    date: {
-                      ...target.date,
-                      sortValue: Number.isFinite(nextValue) ? nextValue : target.date.sortValue
-                    },
-                    updatedAt: Date.now()
-                  }))
-                }}
-                className={inputClassName}
-              />
-            </label>
+    <section className="rounded-2xl border border-white/60 bg-white/70 p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] backdrop-blur-md">
+      <div className="mx-auto max-w-3xl space-y-6">
+        {/* Cover Image */}
+        {coverPreviewSrc && (
+          <div className="overflow-hidden rounded-xl border border-[#E6E0D4]">
+            <img
+              src={coverPreviewSrc}
+              alt="封面"
+              className="h-48 w-full object-cover opacity-90"
+            />
+            <div className="h-8 bg-gradient-to-t from-white/80 to-transparent" />
           </div>
+        )}
 
-          <label className="block text-sm">
-            <span className="mb-1 block text-slate-300">标题</span>
+        {/* Title - Large and prominent */}
+        <input
+          value={event.title}
+          onChange={(e) =>
+            onUpdate((target) => ({
+              ...target,
+              title: e.target.value,
+              updatedAt: Date.now()
+            }))
+          }
+          placeholder="事件标题"
+          className="w-full border-none bg-transparent text-4xl font-bold text-[#2C2E33] placeholder:text-[#C8CAD0] focus:outline-none focus:ring-0"
+        />
+
+        {/* Attributes - Lightweight inline */}
+        <div className="flex flex-wrap items-center gap-3 text-sm text-[#6B7280]">
+          <div className="flex items-center gap-2">
+            <span className="text-[#8B8D98]">时间</span>
             <input
-              value={event.title}
+              value={event.date.displayLabel}
               onChange={(e) =>
                 onUpdate((target) => ({
                   ...target,
-                  title: e.target.value,
+                  date: { ...target.date, displayLabel: e.target.value },
                   updatedAt: Date.now()
                 }))
               }
-              className={inputClassName}
+              className="rounded-md border border-[#DED8CD] bg-[#FFFEFB] px-2 py-1 text-sm text-[#2C2E33] placeholder:text-[#A0A3AE] focus:border-[#A5B4CD] focus:outline-none focus:ring-1 focus:ring-[#A5B4CD]/30"
             />
-          </label>
-
-          <label className="block text-sm">
-            <span className="mb-1 block text-slate-300">一句话概述</span>
-            <input
-              value={event.summary}
-              onChange={(e) =>
-                onUpdate((target) => ({
-                  ...target,
-                  summary: e.target.value,
-                  updatedAt: Date.now()
-                }))
-              }
-              className={inputClassName}
-            />
-          </label>
-
-          <label className="block text-sm">
-            <span className="mb-1 block text-slate-300">标签（逗号分隔）</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[#8B8D98]">标签</span>
             <input
               value={event.tags.join(', ')}
               onChange={(e) =>
@@ -155,17 +110,38 @@ function EventEditorPanel(props: EventEditorPanelProps): React.JSX.Element {
                   updatedAt: Date.now()
                 }))
               }
-              className={inputClassName}
+              placeholder="用逗号分隔"
+              className="rounded-md border border-[#DED8CD] bg-[#FFFEFB] px-2 py-1 text-sm text-[#2C2E33] placeholder:text-[#A0A3AE] focus:border-[#A5B4CD] focus:outline-none focus:ring-1 focus:ring-[#A5B4CD]/30"
             />
-          </label>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onSelectCoverImage()}
+            className="rounded-md border border-[#DED8CD] bg-[#FAF8F3] px-2 py-1 text-xs text-[#5F6470] hover:bg-white"
+          >
+            {coverPreviewSrc ? '更换封面' : '添加封面'}
+          </button>
         </div>
 
-        <div className="ui-panel !bg-slate-900/45 !p-3 text-sm">
-          <p className="ui-panel-title">详细内容</p>
-          <span className="mb-1 block text-slate-300">详细内容（阶段四：基础富文本）</span>
+        {/* Summary */}
+        <input
+          value={event.summary}
+          onChange={(e) =>
+            onUpdate((target) => ({
+              ...target,
+              summary: e.target.value,
+              updatedAt: Date.now()
+            }))
+          }
+          placeholder="一句话概述"
+          className="w-full border-none bg-transparent text-lg text-[#6B7280] placeholder:text-[#C8CAD0] focus:outline-none focus:ring-0"
+        />
+
+        {/* Rich Text Editor */}
+        <div className="min-h-[300px] rounded-xl border border-[#E6E0D4] bg-[#FFFEFB]/50 p-4">
           <RichTextEditor
             value={event.content}
-            placeholder="请在这里填写详细内容..."
+            placeholder="在这里填写详细内容..."
             onRequestInsertImage={onRequestInsertInlineImage}
             onChange={(html) =>
               onUpdate((target) => ({
@@ -175,51 +151,6 @@ function EventEditorPanel(props: EventEditorPanelProps): React.JSX.Element {
               }))
             }
           />
-        </div>
-
-        <div className="ui-panel !bg-slate-900/45 !p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-sm text-slate-200">封面图（阶段四：本地路径挂载）</span>
-            <button
-              type="button"
-              onClick={() => {
-                void onSelectCoverImage()
-              }}
-              className="btn-secondary border-indigo-400/60 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30"
-            >
-              选择图片
-            </button>
-          </div>
-
-          {event.coverImagePath ? (
-            <div className="space-y-2">
-              <p className="break-all text-xs text-slate-400">{event.coverImagePath}</p>
-              {coverPreviewSrc ? (
-                <img
-                  src={coverPreviewSrc}
-                  alt="封面图预览"
-                  className="max-h-48 w-full rounded-md border border-slate-700 object-cover"
-                />
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-xs text-amber-300">
-                    {coverPreviewMessage ?? '图片暂不可预览（路径不可访问或格式不支持）。'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void onSelectCoverImage()
-                    }}
-                    className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-xs text-amber-200 hover:bg-amber-500/30"
-                  >
-                    重新选择图片
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500">尚未选择封面图。</p>
-          )}
         </div>
       </div>
     </section>
