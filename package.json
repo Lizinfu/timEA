@@ -1,6 +1,6 @@
 {
   "name": "timea",
-  "version": "0.1.4",
+  "version": "1.0.0",
   "description": "timEa - 双窗时间线编辑器，面向写作者和世界观构建者",
   "main": "./out/main/index.js",
   "author": "Lizinfu",
