@@ -49,7 +49,6 @@ export interface TimelineCalculations {
   trackEventCountMap: Map<string, number>
   timelineRange: TimelineRange
   mapSortValueToAxisRatio: (sortValue: number) => number
-  transformTimelineRatio: (ratio: number) => number
   toTimelinePercent: (ratio: number) => string
   timelineTicks: TickMark[]
   selectedEventInVisible: boolean
@@ -57,7 +56,6 @@ export interface TimelineCalculations {
   projectFilterMatchCount: number
   selectedEvent: TimelineEvent | null
   visibleRangeSegments: VisibleRangeSegment[]
-  hasVisibleEvents: boolean
 }
 
 export function useTimelineCalculations(params: {
@@ -67,7 +65,6 @@ export function useTimelineCalculations(params: {
   selectedEventId: string | null
   timelineZoom: number
   timelinePan: number
-  collapsedTrackIds: Set<string>
   projectFilterKeyword: string
   workspace: TimelineWorkspaceState | null
 }): TimelineCalculations {
@@ -216,8 +213,6 @@ export function useTimelineCalculations(params: {
       })
   }, [project?.rangeSegments, filteredEvents, timelineZoom, timelinePan, mapSortValueToAxisRatio, transformTimelineRatio])
 
-  const hasVisibleEvents = filteredEvents.length > 0
-
   // Memoize the entire return object to prevent downstream re-renders
   return useMemo(() => ({
     sortedEvents,
@@ -229,21 +224,19 @@ export function useTimelineCalculations(params: {
     trackEventCountMap,
     timelineRange,
     mapSortValueToAxisRatio,
-    transformTimelineRatio,
     toTimelinePercent,
     timelineTicks,
     selectedEventInVisible,
     projectOptions,
     projectFilterMatchCount,
     selectedEvent,
-    visibleRangeSegments,
-    hasVisibleEvents
+    visibleRangeSegments
   }), [
     sortedEvents, availableTags, filteredEvents, visibleEvents, hasMoreEvents,
     sortedTracks, trackEventCountMap, timelineRange,
-    mapSortValueToAxisRatio, transformTimelineRatio, toTimelinePercent,
+    mapSortValueToAxisRatio, toTimelinePercent,
     timelineTicks, selectedEventInVisible,
     projectOptions, projectFilterMatchCount, selectedEvent,
-    visibleRangeSegments, hasVisibleEvents
+    visibleRangeSegments
   ])
 }

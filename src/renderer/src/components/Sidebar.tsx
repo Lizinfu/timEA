@@ -175,7 +175,7 @@ export default function Sidebar({
                       <div className="border-t border-[#E6E0D4] px-2 py-1.5">
                         <p className="mb-1 text-[10px] text-[#8B8D98]">轨道</p>
                         <div className="space-y-0.5">
-                          {project!.tracks
+                          {(project?.tracks ?? [])
                             .slice()
                             .sort((a, b) => a.order - b.order)
                             .map((track) => (

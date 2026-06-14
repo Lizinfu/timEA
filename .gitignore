@@ -8,3 +8,9 @@ out
 # Local large binaries / extracted runtime artifacts
 .tmp-electron-extract/
 .electron-*.zip
+
+# Runtime data (generated at runtime, not source)
+runtime-data/
+
+# Claude Code
+.claude/

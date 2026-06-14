@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  TimelineCleanupTarget,
+  TimelineCleanupPreview,
   TimelineResourceIndexReport,
   TimelineStorageStats,
   TimelineWorkspaceState
@@ -13,41 +13,14 @@ import { useAppActions } from './hooks/useAppActions'
 import { useAppEffects } from './hooks/useAppEffects'
 import { useTimelineCalculations } from './hooks/useTimelineCalculations'
 import { useTimelineStore } from './store/timelineStore'
+import { EVENT_PAGE_SIZE, type ExportArtifacts, type NoticeKind, type UiNotice } from './types'
 
 const EventEditorPanel = lazy(() => import('./components/EventEditorPanel'))
-
-type NoticeKind = 'error' | 'success' | 'info'
-
-interface UiNotice {
-  kind: NoticeKind
-  message: string
-}
-
-interface ExportArtifacts {
-  jsonPath: string
-  htmlPath: string
-  mdPath: string
-  manifestPath?: string
-  zipPath?: string
-}
-
-interface CleanupPreviewData {
-  target: TimelineCleanupTarget
-  items: Array<{ key: string; label: string; sizeBytes: number; fileCount: number; reason: string; path: string }>
-  totalSizeBytes: number
-  generatedAt: number
-  keepLatest?: number
-  failedItems?: string[]
-  deletedCount?: number
-  deletedSizeBytes?: number
-}
 
 function isCompanionMode(): boolean {
   const params = new URLSearchParams(window.location.search)
   return params.get('mode') === 'companion'
 }
-
-const EVENT_PAGE_SIZE = 120
 
 function App(): React.JSX.Element {
   const companionMode = isCompanionMode()
@@ -70,7 +43,7 @@ function App(): React.JSX.Element {
   const [lastExportArtifacts, setLastExportArtifacts] = useState<ExportArtifacts | null>(null)
   const [storageStats, setStorageStats] = useState<TimelineStorageStats | null>(null)
   const [resourceIndex, setResourceIndex] = useState<TimelineResourceIndexReport | null>(null)
-  const [cleanupPreview, setCleanupPreview] = useState<CleanupPreviewData | null>(null)
+  const [cleanupPreview, setCleanupPreview] = useState<TimelineCleanupPreview | null>(null)
   const [activeTags, setActiveTags] = useState<string[]>([])
   const [workspace, setWorkspace] = useState<TimelineWorkspaceState | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -122,7 +95,6 @@ function App(): React.JSX.Element {
     selectedEventId,
     timelineZoom,
     timelinePan,
-    collapsedTrackIds,
     projectFilterKeyword,
     workspace
   })
@@ -149,7 +121,7 @@ function App(): React.JSX.Element {
   const actions = useAppActions({
     project,
     pendingRangeStartEventId,
-    cleanupPreview: cleanupPreview as CleanupPreviewData | null,
+    cleanupPreview,
     renameInputRef,
     setSaving,
     setNotice,
@@ -158,11 +130,10 @@ function App(): React.JSX.Element {
     setWorkspace,
     setActiveTags,
     setProjectFilterKeyword,
-    setStorageStats: setStorageStats as (stats: unknown) => void,
-    setResourceIndex: setResourceIndex as (index: unknown) => void,
-    setCleanupPreview: setCleanupPreview as (preview: CleanupPreviewData | null) => void,
-    setPendingRangeStartEventId,
-    setCoverThumbMap
+    setStorageStats,
+    setResourceIndex,
+    setCleanupPreview,
+    setPendingRangeStartEventId
   })
 
   // Cross-window: broadcast event selection to companion windows
@@ -421,11 +392,11 @@ function App(): React.JSX.Element {
                 onRefreshResourceIndex={actions.refreshResourceIndex}
                 lastExportArtifacts={lastExportArtifacts}
                 storageStats={storageStats}
-                cleanupPreview={cleanupPreview as CleanupPreviewData | null}
+                cleanupPreview={cleanupPreview}
                 resourceIndex={resourceIndex}
                 onSetLastExportArtifacts={setLastExportArtifacts}
                 onSetStorageStats={setStorageStats}
-                onSetCleanupPreview={setCleanupPreview as (preview: CleanupPreviewData | null) => void}
+                onSetCleanupPreview={setCleanupPreview}
                 onSetResourceIndex={setResourceIndex}
                 onRunCleanup={actions.runStorageCleanupFromPreview}
                 onCopyText={actions.copyText}
@@ -474,6 +445,7 @@ function App(): React.JSX.Element {
                     selectedEventId={calc.selectedEvent?.id ?? null}
                     saving={saving}
                     hasLocalChanges={hasLocalChanges}
+                    coverThumbMap={coverThumbMap}
                     onSelect={selectEvent}
                     onToggleTag={actions.toggleTagFilter}
                     onClearTags={actions.clearTagFilter}

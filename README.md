@@ -193,9 +193,9 @@ npm run build:linux
 
 - 开发者说明：`README.DEV.md`
 - 用户说明（扩展版）：`README.USER.md`
+- 项目背景与需求：`docs/PROJECT_BACKGROUND.md`
+- 分阶段执行方案：`docs/EXECUTION_PLAN.md`
 - 项目执行日志：`docs/log.md`
-- Windows 发布验收：`docs/WINDOWS_RELEASE_CHECKLIST.md`
-- 发布与回滚：`docs/RELEASE_AND_ROLLBACK.md`
 
 ---
 

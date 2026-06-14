@@ -1,43 +1,16 @@
 import { useCallback, type RefObject } from 'react'
 import type {
+  TimelineCleanupPreview,
   TimelineCleanupTarget,
   TimelineProject,
+  TimelineResourceIndexReport,
+  TimelineStorageStats,
   TimelineWorkspaceState
 } from '../../../shared/timeline'
 import { useTimelineStore } from '../store/timelineStore'
-
-type NoticeKind = 'error' | 'success' | 'info'
-
-interface ExportArtifacts {
-  jsonPath: string
-  htmlPath: string
-  mdPath: string
-  manifestPath?: string
-  zipPath?: string
-}
-
-interface CleanupPreview {
-  target: TimelineCleanupTarget
-  items: Array<{ key: string; label: string; sizeBytes: number; fileCount: number; reason: string; path: string }>
-  totalSizeBytes: number
-  generatedAt: number
-  keepLatest?: number
-  failedItems?: string[]
-  deletedCount?: number
-  deletedSizeBytes?: number
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let value = bytes
-  let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024
-    unitIndex += 1
-  }
-  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`
-}
+import { formatBytes } from '../utils/format'
+import { getCleanupTargetLabel } from '../utils/cleanup'
+import type { ExportArtifacts, NoticeKind } from '../types'
 
 function toLocalFileUrl(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/')
@@ -45,17 +18,10 @@ function toLocalFileUrl(filePath: string): string {
   return `file://${prefixed}`
 }
 
-function getCleanupTargetLabel(target: TimelineCleanupTarget): string {
-  if (target === 'current-project-exports') return '旧导出清理'
-  if (target === 'autosnapshots') return '自动快照清理'
-  if (target === 'duplicate-unused-resources') return '重复未引用资源清理'
-  return '未引用正文图清理'
-}
-
 export function useAppActions(params: {
   project: TimelineProject | null
   pendingRangeStartEventId: string | null
-  cleanupPreview: CleanupPreview | null
+  cleanupPreview: TimelineCleanupPreview | null
   renameInputRef: RefObject<HTMLInputElement | null>
   setSaving: (saving: boolean) => void
   setNotice: (notice: { kind: NoticeKind; message: string } | null) => void
@@ -64,11 +30,10 @@ export function useAppActions(params: {
   setWorkspace: (workspace: TimelineWorkspaceState) => void
   setActiveTags: (tags: string[] | ((prev: string[]) => string[])) => void
   setProjectFilterKeyword: (keyword: string) => void
-  setStorageStats: (stats: unknown) => void
-  setResourceIndex: (index: unknown) => void
-  setCleanupPreview: (preview: CleanupPreview | null) => void
+  setStorageStats: (stats: TimelineStorageStats) => void
+  setResourceIndex: (index: TimelineResourceIndexReport) => void
+  setCleanupPreview: (preview: TimelineCleanupPreview | null) => void
   setPendingRangeStartEventId: (id: string | null) => void
-  setCoverThumbMap: (map: Record<string, string>) => void
 }) {
   const {
     project,
@@ -322,10 +287,10 @@ export function useAppActions(params: {
     setNotice(null)
     try {
       const preview = await window.api.previewStorageCleanup({ target, keepLatest, project })
-      setCleanupPreview(preview as unknown as CleanupPreview)
+      setCleanupPreview(preview)
       showNotice(
         'success',
-        `${getCleanupTargetLabel(target)}预览完成：候选 ${(preview as unknown as CleanupPreview).items.length} 项，预计释放 ${formatBytes((preview as unknown as CleanupPreview).totalSizeBytes)}。`
+        `${getCleanupTargetLabel(target)}预览完成：候选 ${preview.items.length} 项，预计释放 ${formatBytes(preview.totalSizeBytes)}。`
       )
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : '生成清理预览失败')
@@ -363,19 +328,18 @@ export function useAppActions(params: {
         keepLatest: cleanupPreview.keepLatest,
         project
       })
-      setCleanupPreview(result as unknown as CleanupPreview)
+      setCleanupPreview(result)
       const stats = await window.api.getStorageStats()
       setStorageStats(stats)
-      const typedResult = result as unknown as CleanupPreview
-      if (typedResult.failedItems && typedResult.failedItems.length > 0) {
+      if (result.failedItems && result.failedItems.length > 0) {
         showNotice(
           'error',
-          `清理部分完成：成功 ${typedResult.deletedCount} 项，失败 ${typedResult.failedItems.length} 项，已释放 ${formatBytes(typedResult.deletedSizeBytes ?? 0)}。`
+          `清理部分完成：成功 ${result.deletedCount} 项，失败 ${result.failedItems.length} 项，已释放 ${formatBytes(result.deletedSizeBytes ?? 0)}。`
         )
       } else {
         showNotice(
           'success',
-          `清理完成：删除 ${typedResult.deletedCount} 项，释放 ${formatBytes(typedResult.deletedSizeBytes ?? 0)}。`
+          `清理完成：删除 ${result.deletedCount} 项，释放 ${formatBytes(result.deletedSizeBytes ?? 0)}。`
         )
       }
     } catch (err) {
@@ -578,7 +542,7 @@ export function useAppActions(params: {
     try {
       const stats = await window.api.getStorageStats()
       setStorageStats(stats)
-      showNotice('success', `存储统计已更新，总占用 ${formatBytes((stats as unknown as { totalRuntimeSizeBytes: number }).totalRuntimeSizeBytes)}。`)
+      showNotice('success', `存储统计已更新，总占用 ${formatBytes(stats.totalRuntimeSizeBytes)}。`)
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : '读取存储统计失败')
     } finally {
@@ -594,7 +558,7 @@ export function useAppActions(params: {
       setResourceIndex(report)
       showNotice(
         'success',
-        `资源索引已更新：文件 ${(report as unknown as { totalFileCount: number }).totalFileCount} 个，重复 ${(report as unknown as { duplicateFileCount: number }).duplicateFileCount} 个，未引用 ${(report as unknown as { unreferencedFileCount: number }).unreferencedFileCount} 个。`
+        `资源索引已更新：文件 ${report.totalFileCount} 个，重复 ${report.duplicateFileCount} 个，未引用 ${report.unreferencedFileCount} 个。`
       )
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : '生成资源索引失败')

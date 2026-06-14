@@ -1,0 +1,49 @@
+# GitHub Actions: 自动构建并发布 timEa 安装包
+# 触发条件：推送 v 开头的 tag（例如 v1.0.0）
+# 产物：Windows (.exe) / macOS (.dmg) / Linux (.AppImage)
+
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write          # 允许上传产物到 Release
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false     # 某个平台失败不取消其他平台
+      matrix:
+        include:
+          - os: windows-latest
+            build_cmd: npx electron-builder --win --publish always
+          - os: macos-latest
+            build_cmd: npx electron-builder --mac --publish always
+          - os: ubuntu-latest
+            build_cmd: npx electron-builder --linux --publish always
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装依赖
+        run: npm install
+
+      - name: 编译构建（类型检查 + electron-vite build）
+        run: npm run build
+
+      - name: 打包并发布
+        run: ${{ matrix.build_cmd }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

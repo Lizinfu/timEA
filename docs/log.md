@@ -1,7 +1,7 @@
 # timEa 执行日志
 
-> 最后更新：2026-06-12
-> 版本：v0.1.3
+> 最后更新：2026-06-13
+> 版本：v0.1.4
 > 用途：每次版本号更新后，记录当前项目进度、存在的问题。
 > 日志格式：每次迭代记录「目标 → 改动 → 验证 → 结论」四段摘要。
 
@@ -103,3 +103,62 @@
 - 当前完成度约 43/49（88%），较 v0.1.2 的 35/49 新增 8 项功能
 - 剩余 Phase 7（发布收口）3 项未完成
 - 已知问题：`build:win` 仍受外网依赖下载影响
+
+---
+
+## v0.1.4 — 2026-06-13
+
+### 目标
+
+- 技术债清理：拆分主进程单体文件、提取共享工具函数、修复类型断言、消除重复逻辑、修复跨平台 ZIP
+- 达到发布前完整状态
+
+### 改动
+
+1. **拆分 `main/index.ts`（2070行 → 6个模块）**
+   - 新建 `main/utils.ts`（~160行）：路径工具、图片工具、字符串/HTML 工具、目录扫描
+   - 新建 `main/store.ts`（~480行）：electron-store 初始化、项目/轨道/工作区 CRUD 操作
+   - 新建 `main/normalization.ts`（~70行）：项目存储/渲染双向规范化（内联图片路径转换）
+   - 新建 `main/export.ts`（~300行）：导出资产准备、HTML/Markdown 生成、ZIP 打包（archiver）
+   - 新建 `main/resource-governance.ts`（~330行）：存储统计、资源索引、清理预览与执行
+   - 新建 `main/backup.ts`（~130行）：工作区备份、自动快照、快照恢复
+   - `main/index.ts` 瘦身至 ~350行：仅保留 app 生命周期、窗口创建、IPC handler 注册
+
+2. **提取共享工具函数**
+   - 新建 `renderer/src/utils/format.ts`：`formatBytes` 函数（消除 3 处重复定义）
+   - 新建 `renderer/src/utils/cleanup.ts`：`getCleanupTargetLabel` 函数（消除 2 处重复定义）
+   - `useAppActions.ts`、`WorkspacePanels.tsx` 改为从 utils 导入
+
+3. **修复类型断言**
+   - 删除 `useAppActions.ts` 和 `WorkspacePanels.tsx` 中的本地 `CleanupPreview`/`CleanupPreviewData` 接口
+   - 统一使用共享类型 `TimelineCleanupResult`（来自 `shared/timeline.ts`）
+   - 消除所有 `as unknown as CleanupPreview` 双重断言（共 6 处）
+   - 修复 `generatedAt` 类型不匹配（本地 `number` → 共享 `string`）
+
+4. **消除 EventListPanel 重复封面加载**
+   - 删除 `EventListPanel.tsx` 内部的 `useState` + `useEffect` 封面加载逻辑
+   - 改为通过 `coverThumbMap` prop 从父组件 `App.tsx` 传入（与 `useAppEffects.ts` 统一）
+
+5. **跨平台 ZIP 修复**
+   - 安装 `archiver`（纯 JS，跨平台，无原生依赖）
+   - 替换 PowerShell `Compress-Archive` 实现为 `ZipArchive` 类
+
+6. **残余问题清理**
+   - 新建 `renderer/src/types.ts`：提取 `ExportArtifacts`（3 处重复 → 1 处）和 `NoticeKind`（2 处重复 → 1 处）
+   - 修复 `cleanupPreview` 类型：从 `TimelineCleanupResult` 改为 `TimelineCleanupPreview`（消除类型断言谎言）
+   - 合并 `resource-governance.ts` 重复导入（2 行 → 1 行）
+   - 更新 `PROJECT_BACKGROUND.md`：对齐 v0.1.4 现实（标记已完成项、更新架构图、移除已解决风险）
+
+### 验证
+
+- `npm run typecheck`：通过（Node + Web 均无报错）
+- `npm run build`：通过（main/preload/renderer 构建成功，无警告）
+
+### 结论
+
+- v0.1.4 完成了技术债清理，代码质量显著提升
+- 主进程从 2070 行单文件拆分为 7 个职责清晰的模块
+- 消除了 renderer 层所有类型断言谎言，main 层仅保留 2 处合理 workaround
+- ZIP 导出现在跨平台兼容（Windows/macOS/Linux）
+- 文档全部对齐当前代码现实
+- 当前完成度 43/49（88%），剩余 Phase 7 发布收口 3 项

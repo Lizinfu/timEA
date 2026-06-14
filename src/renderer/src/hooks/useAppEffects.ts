@@ -6,8 +6,7 @@ import {
   type TimelineProject,
   type TimelineWorkspaceState
 } from '../../../shared/timeline'
-
-const EVENT_PAGE_SIZE = 120
+import { EVENT_PAGE_SIZE } from '../types'
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import type { TimelineEvent } from '../../../shared/timeline'
 
 interface EventListPanelProps {
@@ -12,6 +12,7 @@ interface EventListPanelProps {
   selectedEventId: string | null
   saving: boolean
   hasLocalChanges: boolean
+  coverThumbMap?: Record<string, string>
   onSelect: (eventId: string) => void
   onToggleTag?: (tag: string) => void
   onClearTags?: () => void
@@ -37,6 +38,7 @@ function EventListPanel(props: EventListPanelProps): React.JSX.Element {
     selectedEventId,
     saving,
     hasLocalChanges,
+    coverThumbMap = {},
     onSelect,
     onToggleTag,
     onClearTags,
@@ -52,41 +54,6 @@ function EventListPanel(props: EventListPanelProps): React.JSX.Element {
 
   const hasSelection = Boolean(selectedEventId)
   const listRef = useRef<HTMLUListElement>(null)
-  const [coverThumbMap, setCoverThumbMap] = useState<Record<string, string>>({})
-
-  useEffect(() => {
-    let active = true
-
-    const run = async (): Promise<void> => {
-      const entries = await Promise.all(
-        events
-          .filter((event) => Boolean(event.coverImagePath))
-          .map(async (event) => {
-            const path = event.coverImagePath
-            if (!path) return null
-            const exists = await window.api.checkFileExists(path)
-            if (!exists) return null
-            const resolved = await window.api.resolveCoverImage(path)
-            if (!resolved) return null
-            return [event.id, resolved] as const
-          })
-      )
-
-      if (!active) return
-      const next: Record<string, string> = {}
-      for (const item of entries) {
-        if (!item) continue
-        next[item[0]] = item[1]
-      }
-      setCoverThumbMap(next)
-    }
-
-    void run()
-
-    return () => {
-      active = false
-    }
-  }, [events])
 
   return (
     <aside

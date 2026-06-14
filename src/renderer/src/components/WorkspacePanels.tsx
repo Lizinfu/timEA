@@ -1,52 +1,12 @@
 import type {
+  TimelineCleanupPreview,
   TimelineCleanupTarget,
   TimelineResourceIndexReport,
   TimelineStorageStats
 } from '../../../shared/timeline'
-
-interface ExportArtifacts {
-  jsonPath: string
-  htmlPath: string
-  mdPath: string
-  manifestPath?: string
-  zipPath?: string
-}
-
-interface CleanupPreviewItem {
-  key: string
-  label: string
-  sizeBytes: number
-  fileCount: number
-  reason: string
-  path: string
-}
-
-interface CleanupPreviewData {
-  target: TimelineCleanupTarget
-  items: CleanupPreviewItem[]
-  totalSizeBytes: number
-  generatedAt: number
-  keepLatest?: number
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let value = bytes
-  let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024
-    unitIndex += 1
-  }
-  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`
-}
-
-function getCleanupTargetLabel(target: TimelineCleanupTarget): string {
-  if (target === 'current-project-exports') return '旧导出清理'
-  if (target === 'autosnapshots') return '自动快照清理'
-  if (target === 'duplicate-unused-resources') return '重复未引用资源清理'
-  return '未引用正文图清理'
-}
+import { formatBytes } from '../utils/format'
+import { getCleanupTargetLabel } from '../utils/cleanup'
+import type { ExportArtifacts } from '../types'
 
 interface WorkspacePanelsProps {
   // Actions
@@ -63,11 +23,11 @@ interface WorkspacePanelsProps {
   // State
   lastExportArtifacts: ExportArtifacts | null
   storageStats: TimelineStorageStats | null
-  cleanupPreview: CleanupPreviewData | null
+  cleanupPreview: TimelineCleanupPreview | null
   resourceIndex: TimelineResourceIndexReport | null
   onSetLastExportArtifacts: (artifacts: ExportArtifacts | null) => void
   onSetStorageStats: (stats: TimelineStorageStats | null) => void
-  onSetCleanupPreview: (preview: CleanupPreviewData | null) => void
+  onSetCleanupPreview: (preview: TimelineCleanupPreview | null) => void
   onSetResourceIndex: (index: TimelineResourceIndexReport | null) => void
   onRunCleanup: () => void
   onCopyText: (label: string, value?: string) => void
